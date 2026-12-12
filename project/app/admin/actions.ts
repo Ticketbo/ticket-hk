@@ -50,9 +50,15 @@ function parsePrice(raw: unknown) {
 }
 
 function parseSession(raw: string) {
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(raw)) return null
-  const d = new Date(`${raw}:00+08:00`)
-  return Number.isNaN(d.getTime()) ? null : d.toISOString()
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    const d = new Date(`${raw}T12:00:00+08:00`)
+    return Number.isNaN(d.getTime()) ? null : d.toISOString()
+  }
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(raw)) {
+    const d = new Date(`${raw}:00+08:00`)
+    return Number.isNaN(d.getTime()) ? null : d.toISOString()
+  }
+  return null
 }
 
 async function uploadImage(file: FormDataEntryValue | null, folder: string) {
@@ -170,10 +176,9 @@ export async function createTicket(_prev: TicketActionResult, formData: FormData
   await requireAdmin()
   const selectedEventId = str(formData, 'event_id')
   const showTitle = cleanShowTitle(str(formData, 'show_title'))
-  const rawSession = str(formData, 'session_date')
   const sessionDay = str(formData, 'session_day')
-  const sessionTime = str(formData, 'session_time') || '20:00'
-  const session = parseSession(rawSession || (sessionDay ? `${sessionDay}T${sessionTime}` : ''))
+  const rawSession = str(formData, 'session_date')
+  const session = parseSession(sessionDay || rawSession)
   const section = str(formData, 'section')
   const seatNote = str(formData, 'seat_note')
   const ticketType = (str(formData, 'ticket_type') || 'physical') as TicketType
@@ -187,7 +192,7 @@ export async function createTicket(_prev: TicketActionResult, formData: FormData
   if (section.length < 1 || section.length > 500) return { ok: false, error: '請填寫區域 / 票價等級。' }
   if (seatNote.length > 2000) return { ok: false, error: '座位詳情太長（最多 2000 字）。' }
   if (!TICKET_TYPES.includes(ticketType)) return { ok: false, error: '請選擇門票類型。' }
-  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 20) return { ok: false, error: '張數要喺 1 至 20 之間。' }
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 999) return { ok: false, error: '張數要喺 1 至 999 之間。' }
   if (price === null) return { ok: false, error: '請填寫有效單張價錢。' }
 
   const supabase = getServiceClient()
@@ -320,6 +325,27 @@ export async function updateTicketPrice(id: string, rawPrice: string): Promise<A
   if (!UUID_RE.test(id) || price === null) return { ok: false, error: '價錢無效。' }
   const { error } = await getServiceClient().from('tickets').update({ price }).eq('id', id)
   if (error) return { ok: false, error: '更新價錢失敗。' }
+  refresh()
+  return { ok: true }
+}
+
+export async function updateTicketQuantity(id: string, rawQuantity: string): Promise<ActionResult> {
+  await requireAdmin()
+  const quantity = Number(rawQuantity)
+  if (!UUID_RE.test(id) || !Number.isInteger(quantity) || quantity < 0 || quantity > 999) {
+    return { ok: false, error: '張數要喺 0 至 999 之間。' }
+  }
+  const supabase = getServiceClient()
+  if (quantity === 0) {
+    const { error } = await supabase.from('tickets').update({ status: 'sold' }).eq('id', id)
+    if (error) return { ok: false, error: '更新張數失敗。' }
+  } else {
+    const { data: existing } = await supabase.from('tickets').select('status').eq('id', id).maybeSingle()
+    const fields: Record<string, unknown> = { quantity }
+    if (existing?.status === 'sold') fields.status = 'available'
+    const { error } = await supabase.from('tickets').update(fields).eq('id', id)
+    if (error) return { ok: false, error: '更新張數失敗。' }
+  }
   refresh()
   return { ok: true }
 }

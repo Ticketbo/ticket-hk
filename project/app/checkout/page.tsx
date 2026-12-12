@@ -1,9 +1,9 @@
 import Link from 'next/link'
 import type { Metadata } from 'next'
 import { ArrowLeft } from 'lucide-react'
-import { CheckoutForm } from '@/components/checkout/checkout-form'
+import { CheckoutSection } from '@/components/checkout/checkout-form'
 import { getPublicClient } from '@/lib/supabase/public'
-import { SHOP_NAME, TICKET_TYPE_LABEL, UUID_RE, formatPrice, formatSession, type ShowEvent, type Ticket } from '@/lib/shop'
+import { SHOP_NAME, UUID_RE, type ShowEvent, type Ticket } from '@/lib/shop'
 
 export const dynamic = 'force-dynamic'
 export const metadata: Metadata = { title: `結帳 | ${SHOP_NAME}` }
@@ -23,7 +23,6 @@ export default async function CheckoutPage({ searchParams }: { searchParams: Pro
   }
 
   const event = ticket?.events ?? null
-  const total = ticket ? Number(ticket.price) * ticket.quantity : 0
 
   return (
     <div className="min-h-dvh bg-muted">
@@ -44,44 +43,7 @@ export default async function CheckoutPage({ searchParams }: { searchParams: Pro
         ) : ticket.status !== 'available' ? (
           <Notice text={ticket.status === 'sold' ? '呢組門票已售出。' : '呢組門票而家 Hold 緊，暫時唔可以落單。'} />
         ) : (
-          <>
-            <section aria-label="訂單摘要" className="flex flex-col gap-3 rounded-2xl bg-card p-4">
-              <div className="flex gap-3">
-                <div className="aspect-[3/4] w-14 shrink-0 overflow-hidden rounded-lg bg-muted">
-                  {event.poster_url && <img src={event.poster_url} alt="" className="size-full object-cover" />}
-                </div>
-                <div className="min-w-0">
-                  <p className="line-clamp-2 font-bold">{event.title}</p>
-                  {event.venue && <p className="text-sm text-muted-foreground">{event.venue}</p>}
-                </div>
-              </div>
-              <dl className="grid grid-cols-[4.5rem_1fr] gap-x-3 gap-y-1.5 border-t border-border pt-3 text-sm">
-                <dt className="text-muted-foreground">場次</dt>
-                <dd className="font-medium">{formatSession(ticket.session_date)}</dd>
-                <dt className="text-muted-foreground">區域</dt>
-                <dd className="font-medium">{ticket.section}</dd>
-                {ticket.seat_note && (
-                  <>
-                    <dt className="text-muted-foreground">座位詳情</dt>
-                    <dd className="whitespace-pre-line font-medium">{ticket.seat_note}</dd>
-                  </>
-                )}
-                <dt className="text-muted-foreground">類型</dt>
-                <dd className="font-medium">{TICKET_TYPE_LABEL[ticket.ticket_type]}</dd>
-                <dt className="text-muted-foreground">張數</dt>
-                <dd className="font-medium">
-                  {ticket.quantity} 張 × {formatPrice(ticket.price)}
-                </dd>
-              </dl>
-              <div className="flex items-baseline justify-between border-t border-border pt-3">
-                <span className="text-sm font-semibold">總金額</span>
-                <span className="text-xl font-bold">{formatPrice(total)}</span>
-              </div>
-            </section>
-            <div className="rounded-2xl bg-card p-4">
-              <CheckoutForm ticketId={ticket.id} total={total} />
-            </div>
-          </>
+          <CheckoutSection ticket={ticket} event={event} />
         )}
       </main>
     </div>

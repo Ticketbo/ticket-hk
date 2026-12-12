@@ -5,10 +5,10 @@ import {
   CalendarDays,
   CheckCircle2,
   ChevronDown,
-  Clock,
   ImageIcon,
   Loader2,
   MapPin,
+  Minus,
   Music,
   Plus,
   Sparkles,
@@ -23,13 +23,13 @@ import {
   createTicket,
   deleteTicket,
   updateTicketPrice,
+  updateTicketQuantity,
   updateTicketStatus,
   type ActionResult,
   type TicketActionResult,
 } from '@/app/admin/actions'
 import {
   CATEGORY_LABEL,
-  COMMON_SHOW_TIMES,
   EVENT_CATEGORIES,
   TICKET_STATUSES,
   TICKET_STATUS_LABEL,
@@ -40,7 +40,6 @@ import {
   formatSession,
   normalizeShowTitle,
   toHKDateValue,
-  toHKTimeValue,
   type ShowEvent,
   type Ticket,
   type TicketStatus,
@@ -138,7 +137,7 @@ export function TicketManager({
           <div>
             <h2 className="text-base font-bold">已上架門票</h2>
             <p className="text-xs text-muted-foreground">
-              顯示 {filteredTickets.length} 組門票 · 現貨共剩餘 {totalAvailableQty} 張
+              顯示 {filteredTickets.length} 組門票 · 現貨共剩餘 {totalAvailableQty} 張（可隨時喺下方更新張數或價錢）
             </p>
           </div>
           {uniqueEvents.length > 0 && (
@@ -215,7 +214,6 @@ function UnifiedTicketForm({
   const [showTitle, setShowTitle] = useState(initialShowTitle ?? '')
   const [dropdownOpen, setDropdownOpen] = useState(false)
   const [sessionDay, setSessionDay] = useState('')
-  const [sessionTime, setSessionTime] = useState('20:00')
   const [posterPreview, setPosterPreview] = useState<string | null>(null)
   const [successNotice, setSuccessNotice] = useState<string | null>(null)
   const [newShowResetKey, setNewShowResetKey] = useState(0)
@@ -247,28 +245,26 @@ function UnifiedTicketForm({
     )
   }, [events, normInput])
 
-  // Existing sessions of the matched show for 1-tap date fill.
+  // Existing session dates of the matched show for 1-tap date fill.
   const existingSessions = useMemo(() => {
     if (!matchedEvent) return []
     const matchedNorm = normalizeShowTitle(matchedEvent.title)
     const matchingIds = new Set(allEvents.filter((e) => normalizeShowTitle(e.title) === matchedNorm).map((e) => e.id))
-    const seen = new Map<string, { day: string; time: string; label: string }>()
+    const seen = new Map<string, string>()
     for (const t of tickets) {
       if (!matchingIds.has(t.event_id)) continue
       const day = toHKDateValue(t.session_date)
-      const time = toHKTimeValue(t.session_date)
-      const key = `${day}T${time}`
-      if (!seen.has(key)) seen.set(key, { day, time, label: formatSession(t.session_date) })
+      if (!seen.has(day)) seen.set(day, formatSession(t.session_date))
     }
     return [...seen.entries()].sort(([a], [b]) => a.localeCompare(b))
   }, [matchedEvent, allEvents, tickets])
 
   const formattedSelectedDate = useMemo(() => {
     if (!sessionDay) return ''
-    const iso = `${sessionDay}T${sessionTime || '20:00'}:00+08:00`
+    const iso = `${sessionDay}T12:00:00+08:00`
     const d = new Date(iso)
     return Number.isNaN(d.getTime()) ? '' : formatSession(iso)
-  }, [sessionDay, sessionTime])
+  }, [sessionDay])
 
   // Close dropdown on outside click.
   useEffect(() => {
@@ -330,7 +326,6 @@ function UnifiedTicketForm({
     const last = showTickets.at(-1)
     if (last && !sessionDay) {
       setSessionDay(toHKDateValue(last.session_date))
-      setSessionTime(toHKTimeValue(last.session_date))
     }
   }
 
@@ -344,7 +339,6 @@ function UnifiedTicketForm({
       </div>
 
       <input type="hidden" name="event_id" value={matchedEvent?.id ?? ''} />
-      <input type="hidden" name="session_date" value={sessionDay ? `${sessionDay}T${sessionTime || '20:00'}` : ''} />
 
       {/* Step 1: Smart Show Name Combobox */}
       <div ref={comboRef} className="relative flex flex-col gap-2">
@@ -373,7 +367,6 @@ function UnifiedTicketForm({
                 onClick={() => {
                   setShowTitle('')
                   setSessionDay('')
-                  setSessionTime('20:00')
                   setDropdownOpen(true)
                 }}
                 className="flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -493,7 +486,7 @@ function UnifiedTicketForm({
               <span>{CATEGORY_LABEL[matchedEvent.category]}</span>
             </p>
             <p className="mt-0.5 text-[11px] text-muted-foreground">
-              自動沿用原本海報及場地，直接填寫下方日期、座位同價錢即可。
+              自動沿用原本海報及場地，直接填寫下方日期、座位、張數同價錢即可。
             </p>
           </div>
         </div>
@@ -572,86 +565,41 @@ function UnifiedTicketForm({
         </div>
       )}
 
-      {/* Step 2: Ticket Details (Calendar Date Picker + Free-Text Seat Details + Price) */}
+      {/* Step 2: Ticket Details (Date Picker Only + Free-Text Seat Details + Stock Quantity + Price) */}
       <div className="grid grid-cols-2 gap-3 border-t border-border pt-3">
-        {/* Calendar Date Picker */}
-        <div className="col-span-2 grid gap-3 sm:grid-cols-2">
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="nt-date" className="flex items-center gap-1.5">
-              <CalendarDays className="size-4 text-muted-foreground" aria-hidden />
-              演出日期（撳日曆揀日期）<span className="text-destructive">*</span>
-            </Label>
-            <Input
-              id="nt-date"
-              name="session_day"
-              type="date"
-              required
-              value={sessionDay}
-              onChange={(e) => setSessionDay(e.target.value)}
-              className="h-11"
-            />
-          </div>
-
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="nt-time" className="flex items-center gap-1.5">
-              <Clock className="size-4 text-muted-foreground" aria-hidden />
-              開場時間（預設 20:00）
-            </Label>
-            <Input
-              id="nt-time"
-              name="session_time"
-              type="time"
-              value={sessionTime}
-              onChange={(e) => setSessionTime(e.target.value)}
-              className="h-11"
-            />
-          </div>
-        </div>
-
-        {/* Quick time pills + selected date confirmation */}
         <div className="col-span-2 flex flex-col gap-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-xs text-muted-foreground">常用時間：</span>
-            {COMMON_SHOW_TIMES.map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setSessionTime(t)}
-                className={cn(
-                  'rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors',
-                  sessionTime === t
-                    ? 'border-primary bg-primary text-primary-foreground'
-                    : 'border-border bg-muted/60 hover:bg-muted',
-                )}
-              >
-                {t}
-              </button>
-            ))}
-          </div>
-
+          <Label htmlFor="nt-date" className="flex items-center gap-1.5">
+            <CalendarDays className="size-4 text-muted-foreground" aria-hidden />
+            演出日期（撳日曆揀日期）<span className="text-destructive">*</span>
+          </Label>
+          <Input
+            id="nt-date"
+            name="session_day"
+            type="date"
+            required
+            value={sessionDay}
+            onChange={(e) => setSessionDay(e.target.value)}
+            className="h-11"
+          />
           {formattedSelectedDate && (
-            <p className="text-xs font-medium text-success">已選場次：{formattedSelectedDate}</p>
+            <p className="text-xs font-medium text-success">已選日期：{formattedSelectedDate}</p>
           )}
-
           {existingSessions.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-xs text-muted-foreground">沿用現有場次：</span>
-              {existingSessions.map(([key, item]) => (
+              <span className="text-xs text-muted-foreground">沿用現有場次日期：</span>
+              {existingSessions.map(([day, label]) => (
                 <button
-                  key={key}
+                  key={day}
                   type="button"
-                  onClick={() => {
-                    setSessionDay(item.day)
-                    setSessionTime(item.time)
-                  }}
+                  onClick={() => setSessionDay(day)}
                   className={cn(
                     'rounded-full border px-2.5 py-1 text-xs font-medium transition-colors',
-                    sessionDay === item.day && sessionTime === item.time
+                    sessionDay === day
                       ? 'border-primary bg-primary text-primary-foreground'
                       : 'border-border bg-muted/60 hover:bg-muted',
                   )}
                 >
-                  {item.label}
+                  {label}
                 </button>
               ))}
             </div>
@@ -680,7 +628,7 @@ function UnifiedTicketForm({
             name="seat_note"
             rows={3}
             maxLength={2000}
-            placeholder="任由自由輸入：例如 紅閘 48段 第 5 行 12-13 號位、2 張連位、前排無遮擋、近延伸台…"
+            placeholder="任由自由輸入：例如 紅閘 48段 第 5 行 12-13 號位、連位、前排無遮擋、近延伸台…"
           />
         </div>
 
@@ -696,17 +644,20 @@ function UnifiedTicketForm({
         </div>
 
         <div className="flex flex-col gap-2">
-          <Label htmlFor="nt-qty">張數</Label>
+          <Label htmlFor="nt-qty">
+            庫存張數 <span className="text-destructive">*</span>
+          </Label>
           <Input
             id="nt-qty"
             name="quantity"
             type="number"
             inputMode="numeric"
             min={1}
-            max={20}
+            max={999}
             step={1}
             defaultValue={2}
             required
+            placeholder="例如：12"
             className="h-11"
           />
         </div>
@@ -726,6 +677,7 @@ function UnifiedTicketForm({
             placeholder="例如：1580"
             className="h-11"
           />
+          <p className="text-xs text-muted-foreground">客人購買時可自由揀選購買 1 張至庫存上限，系統會自動扣減剩餘張數。</p>
         </div>
       </div>
 
@@ -766,12 +718,27 @@ function TicketRow({ ticket, eventTitle }: { ticket: Ticket; eventTitle?: string
   const [isPending, startTransition] = useTransition()
   const [error, setError] = useState('')
   const [price, setPrice] = useState(String(Number(ticket.price)))
+  const [qty, setQty] = useState(String(ticket.quantity))
+
+  useEffect(() => {
+    setPrice(String(Number(ticket.price)))
+  }, [ticket.price])
+
+  useEffect(() => {
+    setQty(String(ticket.quantity))
+  }, [ticket.quantity])
 
   const run = (fn: () => Promise<ActionResult>) =>
     startTransition(async () => {
       const res = await fn()
       setError(res.ok ? '' : res.error ?? '操作失敗')
     })
+
+  const parsedQty = Number(qty)
+  const stepQty = (delta: number) => {
+    const next = Math.max(0, Math.min(999, (Number.isFinite(parsedQty) ? parsedQty : ticket.quantity) + delta))
+    setQty(String(next))
+  }
 
   return (
     <li className={cn('flex flex-col gap-3 rounded-2xl border border-border bg-card p-4', isPending && 'opacity-60')}>
@@ -785,7 +752,7 @@ function TicketRow({ ticket, eventTitle }: { ticket: Ticket; eventTitle?: string
           <p className="font-semibold">{ticket.section}</p>
           <p className="text-xs text-muted-foreground">{formatSession(ticket.session_date)}</p>
           <p className="mt-1 text-xs text-muted-foreground">
-            {[TICKET_TYPE_LABEL[ticket.ticket_type], `${ticket.quantity} 張`].join(' · ')}
+            {[TICKET_TYPE_LABEL[ticket.ticket_type], `現存 ${ticket.quantity} 張`, formatPrice(ticket.price) + '/張'].join(' · ')}
           </p>
           {ticket.seat_note && (
             <p className="mt-1.5 rounded-lg bg-muted/70 px-2.5 py-1.5 text-xs whitespace-pre-line text-foreground">
@@ -804,6 +771,58 @@ function TicketRow({ ticket, eventTitle }: { ticket: Ticket; eventTitle?: string
         </button>
       </div>
 
+      {/* Inline Stock Quantity Update */}
+      <form
+        className="flex items-center gap-2"
+        onSubmit={(e) => {
+          e.preventDefault()
+          run(() => updateTicketQuantity(ticket.id, qty))
+        }}
+      >
+        <label htmlFor={`qty-${ticket.id}`} className="w-16 shrink-0 text-sm text-muted-foreground">
+          剩餘張數
+        </label>
+        <div className="flex flex-1 items-center gap-1">
+          <button
+            type="button"
+            aria-label="減少張數"
+            disabled={isPending || parsedQty <= 0}
+            onClick={() => stepQty(-1)}
+            className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border hover:bg-muted disabled:opacity-40"
+          >
+            <Minus className="size-3.5" />
+          </button>
+          <Input
+            id={`qty-${ticket.id}`}
+            type="number"
+            inputMode="numeric"
+            min={0}
+            max={999}
+            step={1}
+            value={qty}
+            onChange={(e) => setQty(e.target.value)}
+            className="h-9 text-center font-semibold"
+          />
+          <button
+            type="button"
+            aria-label="增加張數"
+            disabled={isPending || parsedQty >= 999}
+            onClick={() => stepQty(1)}
+            className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border hover:bg-muted disabled:opacity-40"
+          >
+            <Plus className="size-3.5" />
+          </button>
+        </div>
+        <button
+          type="submit"
+          disabled={isPending || (Number(qty) === ticket.quantity && (ticket.status !== 'sold' || Number(qty) === 0))}
+          className="h-9 shrink-0 rounded-lg border border-border px-3 text-sm font-medium hover:bg-muted disabled:opacity-50"
+        >
+          更新張數
+        </button>
+      </form>
+
+      {/* Inline Price Update */}
       <form
         className="flex items-center gap-2"
         onSubmit={(e) => {
@@ -811,7 +830,7 @@ function TicketRow({ ticket, eventTitle }: { ticket: Ticket; eventTitle?: string
           run(() => updateTicketPrice(ticket.id, price))
         }}
       >
-        <label htmlFor={`price-${ticket.id}`} className="shrink-0 text-sm text-muted-foreground">
+        <label htmlFor={`price-${ticket.id}`} className="w-16 shrink-0 text-sm text-muted-foreground">
           單張 HK$
         </label>
         <Input
@@ -829,11 +848,8 @@ function TicketRow({ ticket, eventTitle }: { ticket: Ticket; eventTitle?: string
           disabled={isPending || Number(price) === Number(ticket.price)}
           className="h-9 shrink-0 rounded-lg border border-border px-3 text-sm font-medium hover:bg-muted disabled:opacity-50"
         >
-          更新
+          更新價錢
         </button>
-        <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
-          共 {formatPrice(Number(ticket.price) * ticket.quantity)}
-        </span>
       </form>
 
       <div className="grid grid-cols-3 gap-1 rounded-xl bg-muted p-1" role="radiogroup" aria-label="門票狀態">

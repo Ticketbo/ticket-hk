@@ -33,6 +33,7 @@ function text(formData: FormData, key: string) {
 
 export async function createOrder(_prev: OrderState, formData: FormData): Promise<OrderState> {
   const ticketId = text(formData, 'ticketId')
+  const requestedQty = Number(text(formData, 'quantity') || '1')
   const name = text(formData, 'customerName')
   const phone = text(formData, 'customerPhone').replace(/[\s-]/g, '')
   const delivery = text(formData, 'deliveryMethod') as DeliveryMethod
@@ -41,6 +42,9 @@ export async function createOrder(_prev: OrderState, formData: FormData): Promis
   const receipt = formData.get('receipt')
 
   if (!UUID_RE.test(ticketId)) return { ok: false, error: '門票資料無效，請返回重新揀選。' }
+  if (!Number.isInteger(requestedQty) || requestedQty < 1 || requestedQty > 999) {
+    return { ok: false, error: '請選擇有效嘅購買張數。' }
+  }
   if (name.length < 1 || name.length > 50) return { ok: false, error: '請填寫姓名（最多 50 字）。' }
   if (!/^(\+?852)?[4-9]\d{7}$/.test(phone)) return { ok: false, error: '請填寫有效嘅香港 WhatsApp 電話（8 位數字）。' }
   if (delivery !== 'meetup' && delivery !== 'sf') return { ok: false, error: '請選擇交收方式。' }
@@ -63,26 +67,95 @@ export async function createOrder(_prev: OrderState, formData: FormData): Promis
 
   const supabase = getServiceClient()
 
-  // Atomically claim the listing so two buyers can't both order it.
-  const { data: reserved, error: reserveError } = await supabase
-    .from('tickets')
-    .update({ status: 'reserved' })
-    .eq('id', ticketId)
-    .eq('status', 'available')
-    .select('id, event_id, session_date, section, quantity, price, events(title)')
-    .maybeSingle()
+  // Atomically deduct the requested quantity using compare-and-swap (CAS) so concurrent buyers cannot oversell.
+  let claimed: {
+    id: string
+    event_id: string
+    session_date: string
+    section: string
+    quantity: number
+    price: number
+    events: unknown
+  } | null = null
+  let isPartial = false
 
-  if (reserveError) {
-    console.error('[order] reserve failed', reserveError.message)
-    return { ok: false, error: '系統暫時繁忙，請稍後再試。' }
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const { data: current, error: readError } = await supabase
+      .from('tickets')
+      .select('id, event_id, session_date, section, quantity, price, status')
+      .eq('id', ticketId)
+      .maybeSingle()
+
+    if (readError) {
+      console.error('[order] read failed', readError.message)
+      return { ok: false, error: '系統暫時繁忙，請稍後再試。' }
+    }
+    if (!current || current.status !== 'available') {
+      return { ok: false, error: '唔好意思，呢組門票啱啱已被預訂或售出。' }
+    }
+
+    const currentQty = Number(current.quantity)
+    if (requestedQty > currentQty) {
+      return { ok: false, error: `庫存不足，呢組門票目前只剩餘 ${currentQty} 張，請重新選擇張數。` }
+    }
+
+    isPartial = requestedQty < currentQty
+    const nextPatch = isPartial
+      ? { quantity: currentQty - requestedQty, status: 'available' }
+      : { status: 'reserved' }
+
+    const { data: updated, error: updateError } = await supabase
+      .from('tickets')
+      .update(nextPatch)
+      .eq('id', ticketId)
+      .eq('status', 'available')
+      .eq('quantity', currentQty)
+      .select('id, event_id, session_date, section, quantity, price, events(title)')
+      .maybeSingle()
+
+    if (updateError) {
+      console.error('[order] reserve failed', updateError.message)
+      return { ok: false, error: '系統暫時繁忙，請稍後再試。' }
+    }
+    if (updated) {
+      claimed = updated
+      break
+    }
   }
-  if (!reserved) return { ok: false, error: '唔好意思，呢組門票啱啱已被預訂或售出。' }
 
-  const release = () => supabase.from('tickets').update({ status: 'available' }).eq('id', ticketId)
-  const eventRel = reserved.events as unknown as { title: string } | null
+  if (!claimed) {
+    return { ok: false, error: '呢組門票啱啱有人搶先落單，請重新整理頁面確認剩餘張數。' }
+  }
+
+  const release = async () => {
+    if (!isPartial) {
+      await supabase.from('tickets').update({ status: 'available' }).eq('id', ticketId).eq('status', 'reserved')
+      return
+    }
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const { data: cur } = await supabase.from('tickets').select('quantity, status').eq('id', ticketId).maybeSingle()
+      if (!cur) return
+      const curQty = Number(cur.quantity)
+      const patch =
+        cur.status === 'available'
+          ? { quantity: curQty + requestedQty, status: 'available' }
+          : { quantity: requestedQty, status: 'available' }
+      const { data: ok } = await supabase
+        .from('tickets')
+        .update(patch)
+        .eq('id', ticketId)
+        .eq('quantity', curQty)
+        .eq('status', cur.status)
+        .select('id')
+        .maybeSingle()
+      if (ok) return
+    }
+  }
+
+  const eventRel = claimed.events as unknown as { title: string } | null
   const eventTitle = eventRel?.title ?? ''
-  const quantity = Number(reserved.quantity)
-  const total = Math.round(Number(reserved.price) * quantity * 100) / 100
+  const quantity = requestedQty
+  const total = Math.round(Number(claimed.price) * quantity * 100) / 100
 
   let receiptPath: string | null = null
   if (file) {
@@ -102,8 +175,8 @@ export async function createOrder(_prev: OrderState, formData: FormData): Promis
     .insert({
       ticket_id: ticketId,
       event_title: eventTitle,
-      session_date: reserved.session_date,
-      section: reserved.section,
+      session_date: claimed.session_date,
+      section: claimed.section,
       quantity,
       total_amount: total,
       customer_name: name,
@@ -125,14 +198,15 @@ export async function createOrder(_prev: OrderState, formData: FormData): Promis
   }
 
   revalidatePath('/')
-  revalidatePath(`/event/${reserved.event_id}`)
+  revalidatePath(`/event/${claimed.event_id}`)
+  revalidatePath('/checkout')
 
   return {
     ok: true,
     orderId: order.id as string,
     eventTitle,
-    sessionDate: reserved.session_date as string,
-    section: reserved.section as string,
+    sessionDate: claimed.session_date as string,
+    section: claimed.section as string,
     quantity,
     total,
     deliveryMethod: delivery,

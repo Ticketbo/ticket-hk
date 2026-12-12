@@ -216,7 +216,6 @@ function DayChip({
 function TicketCard({ ticket }: { ticket: Ticket }) {
   const available = ticket.status === 'available'
   const TypeIcon = ticket.ticket_type === 'electronic' ? Smartphone : TicketIcon
-  const total = Number(ticket.price) * ticket.quantity
 
   return (
     <li className={cn('flex flex-col gap-3 rounded-2xl border border-border bg-card p-4', !available && 'opacity-60')}>
@@ -232,7 +231,14 @@ function TicketCard({ ticket }: { ticket: Ticket }) {
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5">
-        <span className="rounded-md bg-muted px-2 py-0.5 text-xs font-semibold">{ticket.quantity} 張</span>
+        <span
+          className={cn(
+            'rounded-md px-2 py-0.5 text-xs font-semibold',
+            available ? 'bg-success/10 text-success' : 'bg-muted text-muted-foreground',
+          )}
+        >
+          {available ? `剩餘 ${ticket.quantity} 張` : `${ticket.quantity} 張`}
+        </span>
         <span className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-0.5 text-xs font-medium">
           <TypeIcon className="size-3" aria-hidden />
           {TICKET_TYPE_LABEL[ticket.ticket_type]}
@@ -250,8 +256,10 @@ function TicketCard({ ticket }: { ticket: Ticket }) {
           href={`/checkout?ticketId=${ticket.id}`}
           className="flex h-12 items-center justify-between rounded-xl bg-success px-4 text-base font-bold text-success-foreground transition-opacity hover:opacity-90"
         >
-          <span>立即落單</span>
-          <span className="text-sm font-semibold">共 {formatPrice(total)}</span>
+          <span>{ticket.quantity > 1 ? '揀選張數及落單' : '立即落單'}</span>
+          <span className="text-sm font-semibold">
+            {ticket.quantity > 1 ? `每張 ${formatPrice(ticket.price)}` : formatPrice(ticket.price)}
+          </span>
         </Link>
       ) : (
         <span

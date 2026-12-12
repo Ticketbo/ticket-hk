@@ -70,8 +70,6 @@ export const HK_CONCERT_VENUES = [
   '旺角麥花臣場館',
 ] as const
 
-export const COMMON_SHOW_TIMES = ['20:00', '20:15', '19:30', '19:00', '18:00', '15:00', '14:30'] as const
-
 export const TICKET_STATUS_LABEL: Record<TicketStatus, string> = {
   available: '現貨',
   reserved: 'Hold 貨中',
@@ -116,9 +114,13 @@ const HK_TZ = 'Asia/Hong_Kong'
 
 export function formatSession(iso: string) {
   const d = new Date(iso)
-  const date = d.toLocaleDateString('zh-HK', { timeZone: HK_TZ, year: 'numeric', month: 'numeric', day: 'numeric', weekday: 'short' })
-  const time = d.toLocaleTimeString('en-HK', { timeZone: HK_TZ, hour: '2-digit', minute: '2-digit', hour12: false })
-  return `${date} ${time}`
+  return d.toLocaleDateString('zh-HK', {
+    timeZone: HK_TZ,
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    weekday: 'short',
+  })
 }
 
 export function sessionDayKey(iso: string) {
@@ -185,10 +187,6 @@ export function toHKInputValue(iso: string) {
 
 export function toHKDateValue(iso: string) {
   return toHKInputValue(iso).slice(0, 10)
-}
-
-export function toHKTimeValue(iso: string) {
-  return toHKInputValue(iso).slice(11, 16)
 }
 
 /** Formats `YYYY-MM-DD` start (and optional end) date strings into a readable Cantonese date range. */

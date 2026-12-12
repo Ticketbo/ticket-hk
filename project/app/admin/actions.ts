@@ -28,7 +28,19 @@ export type TicketActionResult = {
   eventId?: string
   eventTitle?: string
   createdNewShow?: boolean
+  addedCount?: number
   submittedAt?: number
+}
+
+export type BatchTicketUpdate = {
+  id: string
+  session_day: string
+  section: string
+  seat_note: string
+  ticket_type: TicketType
+  quantity: number
+  price: number
+  status: TicketStatus
 }
 
 const BUCKET = 'events'
@@ -171,6 +183,239 @@ export async function deleteEvent(id: string): Promise<ActionResult> {
 }
 
 /* ---------- Tickets ---------- */
+
+export async function createTicketsBatch(_prev: TicketActionResult, formData: FormData): Promise<TicketActionResult> {
+  await requireAdmin()
+  const selectedEventId = str(formData, 'event_id')
+  const showTitle = cleanShowTitle(str(formData, 'show_title'))
+  const rawItems = str(formData, 'items_json')
+
+  if (showTitle.length < 1 || showTitle.length > 200) {
+    return { ok: false, error: '請揀選現有演出，或直接輸入新演出名稱（最多 200 字）。' }
+  }
+
+  let parsedItems: unknown
+  try {
+    parsedItems = JSON.parse(rawItems)
+  } catch {
+    return { ok: false, error: '門票清單格式無效，請重新提交。' }
+  }
+
+  if (!Array.isArray(parsedItems) || parsedItems.length === 0) {
+    return { ok: false, error: '請最少填寫一組門票。' }
+  }
+  if (parsedItems.length > 50) {
+    return { ok: false, error: '每次最多可以一次過上架 50 組門票。' }
+  }
+
+  const validatedRows: {
+    session_date: string
+    section: string
+    seat_note: string
+    ticket_type: TicketType
+    quantity: number
+    price: number
+    status: 'available'
+  }[] = []
+
+  for (let i = 0; i < parsedItems.length; i++) {
+    const item = parsedItems[i] as Record<string, unknown>
+    const rowNo = i + 1
+    const session = parseSession(typeof item.session_day === 'string' ? item.session_day.trim() : '')
+    const section = typeof item.section === 'string' ? item.section.trim() : ''
+    const seatNote = typeof item.seat_note === 'string' ? item.seat_note.trim() : ''
+    const ticketType = (typeof item.ticket_type === 'string' && item.ticket_type.trim() ? item.ticket_type.trim() : 'physical') as TicketType
+    const quantity = Number(item.quantity)
+    const price = parsePrice(item.price)
+
+    if (!session) return { ok: false, error: `第 ${rowNo} 行：請喺日期表揀選演出日期。` }
+    if (section.length < 1 || section.length > 500) return { ok: false, error: `第 ${rowNo} 行：請填寫區域 / 票面價。` }
+    if (seatNote.length > 2000) return { ok: false, error: `第 ${rowNo} 行：座位詳情太長（最多 2000 字）。` }
+    if (!TICKET_TYPES.includes(ticketType)) return { ok: false, error: `第 ${rowNo} 行：請選擇門票類型。` }
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 999) {
+      return { ok: false, error: `第 ${rowNo} 行：張數要喺 1 至 999 之間。` }
+    }
+    if (price === null) return { ok: false, error: `第 ${rowNo} 行：請填寫有效單張價錢。` }
+
+    validatedRows.push({
+      session_date: session,
+      section,
+      seat_note: seatNote,
+      ticket_type: ticketType,
+      quantity,
+      price,
+      status: 'available',
+    })
+  }
+
+  const supabase = getServiceClient()
+  const { data: allEvents, error: eventsError } = await supabase
+    .from('events')
+    .select('id, title, poster_url, created_at')
+    .order('created_at', { ascending: true })
+
+  if (eventsError) return { ok: false, error: '讀取現有演出失敗，請稍後再試。' }
+
+  const normTarget = normalizeShowTitle(showTitle)
+  const eventRows = (allEvents ?? []) as { id: string; title: string; poster_url: string | null; created_at: string }[]
+
+  let matchedEvent =
+    UUID_RE.test(selectedEventId)
+      ? eventRows.find((e) => e.id === selectedEventId && normalizeShowTitle(e.title) === normTarget)
+      : undefined
+  if (!matchedEvent) {
+    const sameTitleEvents = eventRows.filter((e) => normalizeShowTitle(e.title) === normTarget)
+    matchedEvent = sameTitleEvents.find((e) => !!e.poster_url) ?? sameTitleEvents[0]
+  }
+
+  let resolvedEventId = matchedEvent?.id ?? ''
+  let resolvedEventTitle = matchedEvent?.title ?? showTitle
+  let createdNewShow = false
+  let newlyCreatedEventId: string | null = null
+  const uploadedUrls: (string | null)[] = []
+
+  if (!matchedEvent) {
+    const venue = str(formData, 'venue')
+    const artist = str(formData, 'artist')
+    const rawCategory = str(formData, 'category')
+    const category: EventCategory = EVENT_CATEGORIES.includes(rawCategory as EventCategory)
+      ? (rawCategory as EventCategory)
+      : 'concert'
+    const posterFile = formData.get('poster')
+    const seatMapFile = formData.get('seat_map')
+
+    if (venue.length < 1 || venue.length > 200) {
+      return { ok: false, error: '新演出請揀選或填寫場地（最多 200 字）。' }
+    }
+    if (artist.length > 200) {
+      return { ok: false, error: '歌手 / 單位太長（最多 200 字）。' }
+    }
+    if (!(posterFile instanceof File) || posterFile.size === 0) {
+      return { ok: false, error: '新演出請上傳封面海報。' }
+    }
+
+    const poster = await uploadImage(posterFile, 'posters')
+    if ('error' in poster) return { ok: false, error: poster.error }
+    uploadedUrls.push(poster.url)
+
+    const seatMap = await uploadImage(seatMapFile, 'seatmaps')
+    if ('error' in seatMap) {
+      await removeImages(uploadedUrls)
+      return { ok: false, error: seatMap.error }
+    }
+    uploadedUrls.push(seatMap.url)
+
+    const { data: insertedEvent, error: insertEventError } = await supabase
+      .from('events')
+      .insert({
+        title: showTitle,
+        artist,
+        venue,
+        date_range: '',
+        category,
+        poster_url: poster.url,
+        seat_map_url: seatMap.url,
+      })
+      .select('id, title')
+      .single()
+
+    if (insertEventError) {
+      await removeImages(uploadedUrls)
+      if (insertEventError.code === '23505') {
+        const { data: retryEvents } = await supabase.from('events').select('id, title')
+        const existing = (retryEvents ?? []).find((e) => normalizeShowTitle(e.title) === normTarget)
+        if (existing) {
+          resolvedEventId = existing.id
+          resolvedEventTitle = existing.title
+        } else {
+          return { ok: false, error: '建立演出時發生衝突，請再試一次。' }
+        }
+      } else {
+        return { ok: false, error: '建立新演出失敗，請稍後再試。' }
+      }
+    } else if (insertedEvent) {
+      resolvedEventId = insertedEvent.id
+      resolvedEventTitle = insertedEvent.title
+      createdNewShow = true
+      newlyCreatedEventId = insertedEvent.id
+    }
+  }
+
+  const rowsToInsert = validatedRows.map((row) => ({
+    event_id: resolvedEventId,
+    ...row,
+  }))
+
+  const { error: ticketError } = await supabase.from('tickets').insert(rowsToInsert)
+
+  if (ticketError) {
+    if (newlyCreatedEventId) {
+      await supabase.from('events').delete().eq('id', newlyCreatedEventId)
+      await removeImages(uploadedUrls)
+    }
+    return { ok: false, error: '批量上架門票失敗，請稍後再試。' }
+  }
+
+  refresh()
+  return {
+    ok: true,
+    eventId: resolvedEventId,
+    eventTitle: resolvedEventTitle,
+    createdNewShow,
+    addedCount: rowsToInsert.length,
+    submittedAt: Date.now(),
+  }
+}
+
+export async function batchUpdateTickets(updates: BatchTicketUpdate[]): Promise<ActionResult> {
+  await requireAdmin()
+  if (!Array.isArray(updates) || updates.length === 0) return { ok: true }
+  if (updates.length > 100) return { ok: false, error: '一次最多儲存 100 組門票修改。' }
+
+  const normalized: {
+    id: string
+    patch: Record<string, unknown>
+  }[] = []
+
+  for (const u of updates) {
+    if (!UUID_RE.test(u.id)) return { ok: false, error: '門票 ID 無效。' }
+    const session = parseSession(u.session_day)
+    const section = (u.section ?? '').trim()
+    const seatNote = (u.seat_note ?? '').trim()
+    const price = parsePrice(u.price)
+    const quantity = Number(u.quantity)
+
+    if (!session) return { ok: false, error: '有門票嘅演出日期無效。' }
+    if (section.length < 1 || section.length > 500) return { ok: false, error: '區域 / 票面價唔可以留空。' }
+    if (seatNote.length > 2000) return { ok: false, error: '座位詳情太長（最多 2000 字）。' }
+    if (!TICKET_TYPES.includes(u.ticket_type)) return { ok: false, error: '門票類型無效。' }
+    if (!Number.isInteger(quantity) || quantity < 0 || quantity > 999) return { ok: false, error: '張數要喺 0 至 999 之間。' }
+    if (price === null) return { ok: false, error: '單張價錢無效。' }
+    if (!TICKET_STATUSES.includes(u.status)) return { ok: false, error: '門票狀態無效。' }
+
+    const patch: Record<string, unknown> = {
+      session_date: session,
+      section,
+      seat_note: seatNote,
+      ticket_type: u.ticket_type,
+      price,
+      status: quantity === 0 ? 'sold' : u.status,
+    }
+    if (quantity > 0) {
+      patch.quantity = quantity
+    }
+    normalized.push({ id: u.id, patch })
+  }
+
+  const supabase = getServiceClient()
+  for (const item of normalized) {
+    const { error } = await supabase.from('tickets').update(item.patch).eq('id', item.id)
+    if (error) return { ok: false, error: '部分門票更新失敗，請稍後再試。' }
+  }
+
+  refresh()
+  return { ok: true }
+}
 
 export async function createTicket(_prev: TicketActionResult, formData: FormData): Promise<TicketActionResult> {
   await requireAdmin()

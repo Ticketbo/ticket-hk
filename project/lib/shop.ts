@@ -70,6 +70,26 @@ export const HK_CONCERT_VENUES = [
   '旺角麥花臣場館',
 ] as const
 
+export function getVenueSeatChips(venue: string): string[] {
+  const v = venue || ''
+  if (v.includes('紅館') || v.includes('香港體育館')) {
+    return ['紅閘', '黃閘', '綠閘', '藍閘', '握手位', '山頂', '連位']
+  }
+  if (v.includes('啟德')) {
+    return ['企位 Standing', 'VIP', 'Block ', '內場', '看台', '連位']
+  }
+  if (v.includes('亞博') || v.includes('博覽館')) {
+    return ['企位', 'Block A', 'Block B', 'Block C', '樓座', '連位']
+  }
+  if (v.includes('海濱') || v.includes('竹翠') || v.includes('西九')) {
+    return ['VIP 企位', 'GA 企位', 'Zone A', 'Zone B', '前排']
+  }
+  if (v.includes('會展') || v.includes('伊館') || v.includes('伊利沙伯') || v.includes('麥花臣')) {
+    return ['VIP', 'A區', 'B區', '前排', '連位']
+  }
+  return ['紅閘', '黃閘', 'VIP', '企位', 'Block ', '前排', '連位']
+}
+
 export const TICKET_STATUS_LABEL: Record<TicketStatus, string> = {
   available: '現貨',
   reserved: 'Hold 貨中',

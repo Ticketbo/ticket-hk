@@ -16,12 +16,14 @@ export function VenueSelect({
   defaultValue = '',
   required = false,
   label = '場地',
+  onValueChange,
 }: {
   id: string
   name?: string
   defaultValue?: string
   required?: boolean
   label?: string
+  onValueChange?: (venue: string) => void
 }) {
   const isPreset = (HK_CONCERT_VENUES as readonly string[]).includes(defaultValue)
   const [selected, setSelected] = useState<string>(() => {
@@ -46,7 +48,12 @@ export function VenueSelect({
         onChange={(e) => {
           const val = e.target.value
           setSelected(val)
-          if (val !== CUSTOM_VALUE) setCustomVenue('')
+          if (val !== CUSTOM_VALUE) {
+            setCustomVenue('')
+            onValueChange?.(val)
+          } else {
+            onValueChange?.(customVenue)
+          }
         }}
         className={selectClass}
       >
@@ -63,7 +70,10 @@ export function VenueSelect({
         <Input
           id={`${id}-custom`}
           value={customVenue}
-          onChange={(e) => setCustomVenue(e.target.value)}
+          onChange={(e) => {
+            setCustomVenue(e.target.value)
+            onValueChange?.(e.target.value)
+          }}
           required={required}
           maxLength={200}
           placeholder="請自行輸入場地名稱（例如：澳門銀河綜藝館 / 香港文化中心）"

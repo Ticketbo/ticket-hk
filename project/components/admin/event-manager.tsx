@@ -73,6 +73,7 @@ function EventForm({
 }) {
   const [state, action, pending] = useActionState<ActionResult, FormData>(saveEvent, { ok: false })
   const [poster, setPoster] = useState<string | null>(event?.poster_url ?? null)
+  const [seatMap, setSeatMap] = useState<string | null>(event?.seat_map_url ?? null)
   const [dateRangeText, setDateRangeText] = useState<string>(event?.date_range ?? '')
   const [startDate, setStartDate] = useState<string>('')
   const [endDate, setEndDate] = useState<string>('')
@@ -187,37 +188,68 @@ function EventForm({
         </div>
       </div>
 
-      {/* Poster Upload (Seat map image removed in favor of text-based seat details per ticket) */}
-      <div className="flex flex-col gap-2">
-        <span className="text-sm font-medium">封面海報（直式）</span>
-        <label
-          htmlFor="ev-poster"
-          className="flex aspect-[3/4] w-40 cursor-pointer flex-col items-center justify-center gap-1 overflow-hidden rounded-xl border-2 border-dashed border-border bg-muted text-center text-xs text-muted-foreground has-focus-visible:ring-3 has-focus-visible:ring-ring/50"
-        >
-          {poster ? (
-            <img src={poster} alt="" className="size-full object-cover" />
-          ) : (
-            <>
-              <ImageIcon className="size-6" aria-hidden />
-              撳此上傳海報
-            </>
-          )}
-          <input
-            id="ev-poster"
-            name="poster"
-            type="file"
-            accept="image/jpeg,image/png,image/webp,image/gif"
-            className="sr-only"
-            onChange={(e) => {
-              const file = e.target.files?.[0]
-              setPoster(file ? URL.createObjectURL(file) : null)
-            }}
-          />
-        </label>
-        <p className="text-xs text-muted-foreground">
-          座位詳情（邊一區、邊一行、邊個位、連位）同價錢請直接喺「門票上架」自由文字填寫。
-        </p>
+      {/* Poster Upload + Optional Seat Map Image */}
+      <div className="grid grid-cols-2 gap-3">
+        <div className="flex flex-col gap-2">
+          <span className="text-sm font-medium">封面海報（直式）</span>
+          <label
+            htmlFor="ev-poster"
+            className="flex aspect-[3/4] cursor-pointer flex-col items-center justify-center gap-1 overflow-hidden rounded-xl border-2 border-dashed border-border bg-muted text-center text-xs text-muted-foreground has-focus-visible:ring-3 has-focus-visible:ring-ring/50"
+          >
+            {poster ? (
+              <img src={poster} alt="" className="size-full object-cover" />
+            ) : (
+              <>
+                <ImageIcon className="size-6" aria-hidden />
+                撳此上傳海報
+              </>
+            )}
+            <input
+              id="ev-poster"
+              name="poster"
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/gif"
+              className="sr-only"
+              onChange={(e) => {
+                const file = e.target.files?.[0]
+                if (file) setPoster(URL.createObjectURL(file))
+              }}
+            />
+          </label>
+        </div>
+
+        <div className="flex flex-col gap-2">
+          <span className="text-sm font-medium">座位表圖片（選填）</span>
+          <label
+            htmlFor="ev-seatmap"
+            className="flex aspect-[3/4] cursor-pointer flex-col items-center justify-center gap-1 overflow-hidden rounded-xl border-2 border-dashed border-border bg-muted text-center text-xs text-muted-foreground has-focus-visible:ring-3 has-focus-visible:ring-ring/50"
+          >
+            {seatMap ? (
+              <img src={seatMap} alt="" className="size-full object-cover" />
+            ) : (
+              <>
+                <ImageIcon className="size-6" aria-hidden />
+                <span>撳此上傳座位表</span>
+                <span className="text-[11px]">唔上傳就唔顯示</span>
+              </>
+            )}
+            <input
+              id="ev-seatmap"
+              name="seat_map"
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/gif"
+              className="sr-only"
+              onChange={(e) => {
+                const file = e.target.files?.[0]
+                if (file) setSeatMap(URL.createObjectURL(file))
+              }}
+            />
+          </label>
+        </div>
       </div>
+      <p className="text-xs text-muted-foreground">
+        大 Show 如紅館／啟德想加座位圖可喺上面選填上傳（唔上傳前台會自動隱藏）；每組門票嘅文字版座位、張數同價錢請喺「門票上架」批量管理。
+      </p>
 
       {state.error && (
         <p role="alert" className="text-sm text-destructive">

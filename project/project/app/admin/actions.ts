@@ -1,0 +1,221 @@
+'use server'
+
+import { randomUUID } from 'node:crypto'
+import { revalidatePath } from 'next/cache'
+import { checkPassword, clearAdminSession, createAdminSession, requireAdmin } from '@/lib/admin-auth'
+import { getServiceClient } from '@/lib/supabase/service'
+import {
+  ALLOWED_IMAGE_TYPES,
+  EVENT_CATEGORIES,
+  MAX_IMAGE_BYTES,
+  ORDER_STATUSES,
+  TICKET_STATUSES,
+  TICKET_TYPES,
+  UUID_RE,
+  imageExtension,
+  type EventCategory,
+  type OrderStatus,
+  type TicketStatus,
+  type TicketType,
+} from '@/lib/shop'
+
+export type ActionResult = { ok: boolean; error?: string }
+
+const BUCKET = 'events'
+const PUBLIC_MARKER = `/storage/v1/object/public/${BUCKET}/`
+
+function refresh() {
+  revalidatePath('/', 'layout')
+}
+
+function str(formData: FormData, key: string) {
+  const v = formData.get(key)
+  return typeof v === 'string' ? v.trim() : ''
+}
+
+function parsePrice(raw: unknown) {
+  const n = Number(raw)
+  if (raw === '' || !Number.isFinite(n) || n < 0 || n > 9_999_999) return null
+  return Math.round(n * 100) / 100
+}
+
+function parseSession(raw: string) {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(raw)) return null
+  const d = new Date(`${raw}:00+08:00`)
+  return Number.isNaN(d.getTime()) ? null : d.toISOString()
+}
+
+async function uploadImage(file: FormDataEntryValue | null, folder: string) {
+  if (!(file instanceof File) || file.size === 0) return { url: null as string | null }
+  if (!ALLOWED_IMAGE_TYPES.includes(file.type)) return { error: '圖片只接受 JPG、PNG、WEBP 或 GIF。' }
+  if (file.size > MAX_IMAGE_BYTES) return { error: '圖片唔可以大過 5MB。' }
+  const supabase = getServiceClient()
+  const path = `${folder}/${randomUUID()}.${imageExtension(file.type)}`
+  const { error } = await supabase.storage.from(BUCKET).upload(path, file, { contentType: file.type })
+  if (error) return { error: '圖片上傳失敗，請再試。' }
+  return { url: supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl }
+}
+
+async function removeImages(urls: (string | null | undefined)[]) {
+  const paths = urls
+    .filter((u): u is string => !!u && u.includes(PUBLIC_MARKER))
+    .map((u) => decodeURIComponent(u.split(PUBLIC_MARKER)[1]))
+  if (paths.length) await getServiceClient().storage.from(BUCKET).remove(paths)
+}
+
+export async function login(_prev: ActionResult, formData: FormData): Promise<ActionResult> {
+  if (!process.env.ADMIN_PASSWORD) return { ok: false, error: '未設定管理密碼 (ADMIN_PASSWORD)。' }
+  const password = formData.get('password')
+  if (typeof password !== 'string' || !checkPassword(password)) {
+    await new Promise((r) => setTimeout(r, 600))
+    return { ok: false, error: '密碼唔啱，請再試。' }
+  }
+  await createAdminSession()
+  revalidatePath('/admin')
+  return { ok: true }
+}
+
+export async function logout() {
+  await clearAdminSession()
+  revalidatePath('/admin')
+}
+
+/* ---------- Events ---------- */
+
+export async function saveEvent(_prev: ActionResult, formData: FormData): Promise<ActionResult> {
+  await requireAdmin()
+  const id = str(formData, 'id')
+  const title = str(formData, 'title')
+  const artist = str(formData, 'artist')
+  const venue = str(formData, 'venue')
+  const dateRange = str(formData, 'date_range')
+  const category = str(formData, 'category') as EventCategory
+
+  if (id && !UUID_RE.test(id)) return { ok: false, error: '演出資料無效。' }
+  if (title.length < 1 || title.length > 200) return { ok: false, error: '請填寫演出名稱（最多 200 字）。' }
+  if (artist.length > 200 || venue.length > 200) return { ok: false, error: '歌手或場地太長（最多 200 字）。' }
+  if (dateRange.length > 100) return { ok: false, error: '日期範圍太長（最多 100 字）。' }
+  if (!EVENT_CATEGORIES.includes(category)) return { ok: false, error: '請選擇分類。' }
+
+  const poster = await uploadImage(formData.get('poster'), 'posters')
+  if ('error' in poster) return { ok: false, error: poster.error }
+  const seatMap = await uploadImage(formData.get('seat_map'), 'seatmaps')
+  if ('error' in seatMap) {
+    await removeImages([poster.url])
+    return { ok: false, error: seatMap.error }
+  }
+
+  const supabase = getServiceClient()
+  const fields: Record<string, unknown> = { title, artist, venue, date_range: dateRange, category }
+  if (poster.url) fields.poster_url = poster.url
+  if (seatMap.url) fields.seat_map_url = seatMap.url
+
+  if (id) {
+    const { data: existing } = await supabase.from('events').select('poster_url, seat_map_url').eq('id', id).maybeSingle()
+    if (!existing) {
+      await removeImages([poster.url, seatMap.url])
+      return { ok: false, error: '搵唔到呢個演出。' }
+    }
+    const { error } = await supabase.from('events').update(fields).eq('id', id)
+    if (error) {
+      await removeImages([poster.url, seatMap.url])
+      return { ok: false, error: '更新演出失敗。' }
+    }
+    await removeImages([poster.url ? existing.poster_url : null, seatMap.url ? existing.seat_map_url : null])
+  } else {
+    const { error } = await supabase.from('events').insert(fields)
+    if (error) {
+      await removeImages([poster.url, seatMap.url])
+      return { ok: false, error: '新增演出失敗。' }
+    }
+  }
+
+  refresh()
+  return { ok: true }
+}
+
+export async function deleteEvent(id: string): Promise<ActionResult> {
+  await requireAdmin()
+  if (!UUID_RE.test(id)) return { ok: false, error: '演出無效。' }
+  const supabase = getServiceClient()
+  const { data } = await supabase.from('events').select('poster_url, seat_map_url').eq('id', id).maybeSingle()
+  const { error } = await supabase.from('events').delete().eq('id', id)
+  if (error) return { ok: false, error: '刪除失敗。' }
+  await removeImages([data?.poster_url, data?.seat_map_url])
+  refresh()
+  return { ok: true }
+}
+
+/* ---------- Tickets ---------- */
+
+export async function createTicket(_prev: ActionResult, formData: FormData): Promise<ActionResult> {
+  await requireAdmin()
+  const eventId = str(formData, 'event_id')
+  const session = parseSession(str(formData, 'session_date'))
+  const section = str(formData, 'section')
+  const seatNote = str(formData, 'seat_note')
+  const ticketType = str(formData, 'ticket_type') as TicketType
+  const quantity = Number(str(formData, 'quantity'))
+  const price = parsePrice(str(formData, 'price'))
+
+  if (!UUID_RE.test(eventId)) return { ok: false, error: '請先揀選演出。' }
+  if (!session) return { ok: false, error: '請填寫有效嘅場次日期時間。' }
+  if (section.length < 1 || section.length > 100) return { ok: false, error: '請填寫區域 / 票價等級（最多 100 字）。' }
+  if (seatNote.length > 100) return { ok: false, error: '座位備註太長（最多 100 字）。' }
+  if (!TICKET_TYPES.includes(ticketType)) return { ok: false, error: '請選擇門票類型。' }
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 20) return { ok: false, error: '張數要喺 1 至 20 之間。' }
+  if (price === null) return { ok: false, error: '請填寫有效單張價錢。' }
+
+  const { error } = await getServiceClient().from('tickets').insert({
+    event_id: eventId,
+    session_date: session,
+    section,
+    seat_note: seatNote,
+    ticket_type: ticketType,
+    quantity,
+    price,
+    status: 'available',
+  })
+  if (error) return { ok: false, error: '新增門票失敗。' }
+  refresh()
+  return { ok: true }
+}
+
+export async function updateTicketPrice(id: string, rawPrice: string): Promise<ActionResult> {
+  await requireAdmin()
+  const price = parsePrice(rawPrice)
+  if (!UUID_RE.test(id) || price === null) return { ok: false, error: '價錢無效。' }
+  const { error } = await getServiceClient().from('tickets').update({ price }).eq('id', id)
+  if (error) return { ok: false, error: '更新價錢失敗。' }
+  refresh()
+  return { ok: true }
+}
+
+export async function updateTicketStatus(id: string, status: TicketStatus): Promise<ActionResult> {
+  await requireAdmin()
+  if (!UUID_RE.test(id) || !TICKET_STATUSES.includes(status)) return { ok: false, error: '狀態無效。' }
+  const { error } = await getServiceClient().from('tickets').update({ status }).eq('id', id)
+  if (error) return { ok: false, error: '更新狀態失敗。' }
+  refresh()
+  return { ok: true }
+}
+
+export async function deleteTicket(id: string): Promise<ActionResult> {
+  await requireAdmin()
+  if (!UUID_RE.test(id)) return { ok: false, error: '門票無效。' }
+  const { error } = await getServiceClient().from('tickets').delete().eq('id', id)
+  if (error) return { ok: false, error: '刪除失敗。' }
+  refresh()
+  return { ok: true }
+}
+
+/* ---------- Orders ---------- */
+
+export async function updateOrderStatus(id: string, status: OrderStatus): Promise<ActionResult> {
+  await requireAdmin()
+  if (!UUID_RE.test(id) || !ORDER_STATUSES.includes(status)) return { ok: false, error: '狀態無效。' }
+  const { error } = await getServiceClient().from('orders').update({ status }).eq('id', id)
+  if (error) return { ok: false, error: '更新訂單失敗。' }
+  revalidatePath('/admin')
+  return { ok: true }
+}

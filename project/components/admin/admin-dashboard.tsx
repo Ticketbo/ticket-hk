@@ -1,5 +1,6 @@
 'use client'
 
+import { useState } from 'react'
 import Link from 'next/link'
 import { LogOut, Store } from 'lucide-react'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -12,9 +13,23 @@ import type { Order, ShowEvent, Ticket } from '@/lib/shop'
 export type AdminOrder = Order & { receiptUrl: string | null }
 
 export function AdminDashboard({ events, tickets, orders }: { events: ShowEvent[]; tickets: Ticket[]; orders: AdminOrder[] }) {
+  const [tab, setTab] = useState<string>('tickets')
+  const [jumpShow, setJumpShow] = useState<{ title: string; tick: number } | null>(null)
+
   const pending = orders.filter((o) => o.status === 'pending').length
   const ticketCounts: Record<string, number> = {}
-  for (const t of tickets) ticketCounts[t.event_id] = (ticketCounts[t.event_id] ?? 0) + 1
+  const remainingCounts: Record<string, number> = {}
+  for (const t of tickets) {
+    ticketCounts[t.event_id] = (ticketCounts[t.event_id] ?? 0) + 1
+    if (t.status === 'available') {
+      remainingCounts[t.event_id] = (remainingCounts[t.event_id] ?? 0) + Number(t.quantity || 0)
+    }
+  }
+
+  const handleAddTicketForShow = (showTitle: string) => {
+    setJumpShow({ title: showTitle, tick: Date.now() })
+    setTab('tickets')
+  }
 
   return (
     <div className="min-h-dvh bg-muted">
@@ -36,23 +51,33 @@ export function AdminDashboard({ events, tickets, orders }: { events: ShowEvent[
         </div>
       </header>
       <main className="mx-auto max-w-4xl px-4 py-4">
-        <Tabs defaultValue="events" className="gap-4">
+        <Tabs value={tab} onValueChange={(v) => setTab(String(v))} className="gap-4">
           <TabsList className="h-11! w-full bg-card">
-            <TabsTrigger value="events" className="text-sm">
-              演出（{events.length}）
-            </TabsTrigger>
             <TabsTrigger value="tickets" className="text-sm">
-              門票（{tickets.length}）
+              門票上架（{tickets.length}）
+            </TabsTrigger>
+            <TabsTrigger value="events" className="text-sm">
+              演出資料（{events.length}）
             </TabsTrigger>
             <TabsTrigger value="orders" className="text-sm">
               訂單{pending > 0 ? `（${pending}）` : ''}
             </TabsTrigger>
           </TabsList>
-          <TabsContent value="events">
-            <EventManager events={events} ticketCounts={ticketCounts} />
-          </TabsContent>
           <TabsContent value="tickets">
-            <TicketManager events={events} tickets={tickets} />
+            <TicketManager
+              events={events}
+              tickets={tickets}
+              initialShowTitle={jumpShow?.title}
+              initialShowTick={jumpShow?.tick}
+            />
+          </TabsContent>
+          <TabsContent value="events">
+            <EventManager
+              events={events}
+              ticketCounts={ticketCounts}
+              remainingCounts={remainingCounts}
+              onAddTicketForShow={handleAddTicketForShow}
+            />
           </TabsContent>
           <TabsContent value="orders">
             <OrderManager orders={orders} />

@@ -59,10 +59,13 @@ export default async function CheckoutPage({ searchParams }: { searchParams: Pro
                 <dt className="text-muted-foreground">場次</dt>
                 <dd className="font-medium">{formatSession(ticket.session_date)}</dd>
                 <dt className="text-muted-foreground">區域</dt>
-                <dd className="font-medium">
-                  {ticket.section}
-                  {ticket.seat_note && <span className="text-muted-foreground">（{ticket.seat_note}）</span>}
-                </dd>
+                <dd className="font-medium">{ticket.section}</dd>
+                {ticket.seat_note && (
+                  <>
+                    <dt className="text-muted-foreground">座位詳情</dt>
+                    <dd className="whitespace-pre-line font-medium">{ticket.seat_note}</dd>
+                  </>
+                )}
                 <dt className="text-muted-foreground">類型</dt>
                 <dd className="font-medium">{TICKET_TYPE_LABEL[ticket.ticket_type]}</dd>
                 <dt className="text-muted-foreground">張數</dt>

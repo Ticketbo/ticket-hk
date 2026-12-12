@@ -12,7 +12,9 @@ import {
   TICKET_STATUSES,
   TICKET_TYPES,
   UUID_RE,
+  cleanShowTitle,
   imageExtension,
+  normalizeShowTitle,
   type EventCategory,
   type OrderStatus,
   type TicketStatus,
@@ -20,6 +22,14 @@ import {
 } from '@/lib/shop'
 
 export type ActionResult = { ok: boolean; error?: string }
+export type TicketActionResult = {
+  ok: boolean
+  error?: string
+  eventId?: string
+  eventTitle?: string
+  createdNewShow?: boolean
+  submittedAt?: number
+}
 
 const BUCKET = 'events'
 const PUBLIC_MARKER = `/storage/v1/object/public/${BUCKET}/`
@@ -85,7 +95,7 @@ export async function logout() {
 export async function saveEvent(_prev: ActionResult, formData: FormData): Promise<ActionResult> {
   await requireAdmin()
   const id = str(formData, 'id')
-  const title = str(formData, 'title')
+  const title = cleanShowTitle(str(formData, 'title'))
   const artist = str(formData, 'artist')
   const venue = str(formData, 'venue')
   const dateRange = str(formData, 'date_range')
@@ -97,6 +107,15 @@ export async function saveEvent(_prev: ActionResult, formData: FormData): Promis
   if (dateRange.length > 100) return { ok: false, error: '日期範圍太長（最多 100 字）。' }
   if (!EVENT_CATEGORIES.includes(category)) return { ok: false, error: '請選擇分類。' }
 
+  const supabase = getServiceClient()
+  const { data: existingEvents, error: checkError } = await supabase.from('events').select('id, title')
+  if (checkError) return { ok: false, error: '檢查演出名稱失敗，請再試。' }
+  const normTitle = normalizeShowTitle(title)
+  const duplicate = (existingEvents ?? []).find((e) => e.id !== id && normalizeShowTitle(e.title) === normTitle)
+  if (duplicate) {
+    return { ok: false, error: `「${duplicate.title}」已經存在，請直接喺門票上架揀選該演出。` }
+  }
+
   const poster = await uploadImage(formData.get('poster'), 'posters')
   if ('error' in poster) return { ok: false, error: poster.error }
   const seatMap = await uploadImage(formData.get('seat_map'), 'seatmaps')
@@ -105,7 +124,6 @@ export async function saveEvent(_prev: ActionResult, formData: FormData): Promis
     return { ok: false, error: seatMap.error }
   }
 
-  const supabase = getServiceClient()
   const fields: Record<string, unknown> = { title, artist, venue, date_range: dateRange, category }
   if (poster.url) fields.poster_url = poster.url
   if (seatMap.url) fields.seat_map_url = seatMap.url
@@ -119,14 +137,14 @@ export async function saveEvent(_prev: ActionResult, formData: FormData): Promis
     const { error } = await supabase.from('events').update(fields).eq('id', id)
     if (error) {
       await removeImages([poster.url, seatMap.url])
-      return { ok: false, error: '更新演出失敗。' }
+      return { ok: false, error: error.code === '23505' ? '同名演出已經存在。' : '更新演出失敗。' }
     }
     await removeImages([poster.url ? existing.poster_url : null, seatMap.url ? existing.seat_map_url : null])
   } else {
     const { error } = await supabase.from('events').insert(fields)
     if (error) {
       await removeImages([poster.url, seatMap.url])
-      return { ok: false, error: '新增演出失敗。' }
+      return { ok: false, error: error.code === '23505' ? '同名演出已經存在。' : '新增演出失敗。' }
     }
   }
 
@@ -148,26 +166,127 @@ export async function deleteEvent(id: string): Promise<ActionResult> {
 
 /* ---------- Tickets ---------- */
 
-export async function createTicket(_prev: ActionResult, formData: FormData): Promise<ActionResult> {
+export async function createTicket(_prev: TicketActionResult, formData: FormData): Promise<TicketActionResult> {
   await requireAdmin()
-  const eventId = str(formData, 'event_id')
-  const session = parseSession(str(formData, 'session_date'))
+  const selectedEventId = str(formData, 'event_id')
+  const showTitle = cleanShowTitle(str(formData, 'show_title'))
+  const rawSession = str(formData, 'session_date')
+  const sessionDay = str(formData, 'session_day')
+  const sessionTime = str(formData, 'session_time') || '20:00'
+  const session = parseSession(rawSession || (sessionDay ? `${sessionDay}T${sessionTime}` : ''))
   const section = str(formData, 'section')
   const seatNote = str(formData, 'seat_note')
-  const ticketType = str(formData, 'ticket_type') as TicketType
+  const ticketType = (str(formData, 'ticket_type') || 'physical') as TicketType
   const quantity = Number(str(formData, 'quantity'))
   const price = parsePrice(str(formData, 'price'))
 
-  if (!UUID_RE.test(eventId)) return { ok: false, error: '請先揀選演出。' }
-  if (!session) return { ok: false, error: '請填寫有效嘅場次日期時間。' }
-  if (section.length < 1 || section.length > 100) return { ok: false, error: '請填寫區域 / 票價等級（最多 100 字）。' }
-  if (seatNote.length > 100) return { ok: false, error: '座位備註太長（最多 100 字）。' }
+  if (showTitle.length < 1 || showTitle.length > 200) {
+    return { ok: false, error: '請揀選現有演出，或直接輸入新演出名稱（最多 200 字）。' }
+  }
+  if (!session) return { ok: false, error: '請喺日期表揀選有效嘅演出日期。' }
+  if (section.length < 1 || section.length > 500) return { ok: false, error: '請填寫區域 / 票價等級。' }
+  if (seatNote.length > 2000) return { ok: false, error: '座位詳情太長（最多 2000 字）。' }
   if (!TICKET_TYPES.includes(ticketType)) return { ok: false, error: '請選擇門票類型。' }
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > 20) return { ok: false, error: '張數要喺 1 至 20 之間。' }
   if (price === null) return { ok: false, error: '請填寫有效單張價錢。' }
 
-  const { error } = await getServiceClient().from('tickets').insert({
-    event_id: eventId,
+  const supabase = getServiceClient()
+  const { data: allEvents, error: eventsError } = await supabase
+    .from('events')
+    .select('id, title, poster_url, created_at')
+    .order('created_at', { ascending: true })
+
+  if (eventsError) return { ok: false, error: '讀取現有演出失敗，請稍後再試。' }
+
+  const normTarget = normalizeShowTitle(showTitle)
+  const eventRows = (allEvents ?? []) as { id: string; title: string; poster_url: string | null; created_at: string }[]
+
+  // Match explicitly selected event only if its title still matches; otherwise auto-match by normalized title.
+  let matchedEvent =
+    UUID_RE.test(selectedEventId)
+      ? eventRows.find((e) => e.id === selectedEventId && normalizeShowTitle(e.title) === normTarget)
+      : undefined
+  if (!matchedEvent) {
+    const sameTitleEvents = eventRows.filter((e) => normalizeShowTitle(e.title) === normTarget)
+    matchedEvent = sameTitleEvents.find((e) => !!e.poster_url) ?? sameTitleEvents[0]
+  }
+
+  let resolvedEventId = matchedEvent?.id ?? ''
+  let resolvedEventTitle = matchedEvent?.title ?? showTitle
+  let createdNewShow = false
+  let newlyCreatedEventId: string | null = null
+  const uploadedUrls: (string | null)[] = []
+
+  if (!matchedEvent) {
+    const venue = str(formData, 'venue')
+    const artist = str(formData, 'artist')
+    const rawCategory = str(formData, 'category')
+    const category: EventCategory = EVENT_CATEGORIES.includes(rawCategory as EventCategory)
+      ? (rawCategory as EventCategory)
+      : 'concert'
+    const posterFile = formData.get('poster')
+    const seatMapFile = formData.get('seat_map')
+
+    if (venue.length < 1 || venue.length > 200) {
+      return { ok: false, error: '新演出請填寫場地（最多 200 字）。' }
+    }
+    if (artist.length > 200) {
+      return { ok: false, error: '歌手 / 單位太長（最多 200 字）。' }
+    }
+    if (!(posterFile instanceof File) || posterFile.size === 0) {
+      return { ok: false, error: '新演出請上傳封面海報。' }
+    }
+
+    const poster = await uploadImage(posterFile, 'posters')
+    if ('error' in poster) return { ok: false, error: poster.error }
+    uploadedUrls.push(poster.url)
+
+    const seatMap = await uploadImage(seatMapFile, 'seatmaps')
+    if ('error' in seatMap) {
+      await removeImages(uploadedUrls)
+      return { ok: false, error: seatMap.error }
+    }
+    uploadedUrls.push(seatMap.url)
+
+    const { data: insertedEvent, error: insertEventError } = await supabase
+      .from('events')
+      .insert({
+        title: showTitle,
+        artist,
+        venue,
+        date_range: '',
+        category,
+        poster_url: poster.url,
+        seat_map_url: seatMap.url,
+      })
+      .select('id, title')
+      .single()
+
+    if (insertEventError) {
+      await removeImages(uploadedUrls)
+      if (insertEventError.code === '23505') {
+        // Concurrent creation of the same show: reuse the existing show cleanly.
+        const { data: retryEvents } = await supabase.from('events').select('id, title')
+        const existing = (retryEvents ?? []).find((e) => normalizeShowTitle(e.title) === normTarget)
+        if (existing) {
+          resolvedEventId = existing.id
+          resolvedEventTitle = existing.title
+        } else {
+          return { ok: false, error: '建立演出時發生衝突，請再試一次。' }
+        }
+      } else {
+        return { ok: false, error: '建立新演出失敗，請稍後再試。' }
+      }
+    } else if (insertedEvent) {
+      resolvedEventId = insertedEvent.id
+      resolvedEventTitle = insertedEvent.title
+      createdNewShow = true
+      newlyCreatedEventId = insertedEvent.id
+    }
+  }
+
+  const { error: ticketError } = await supabase.from('tickets').insert({
+    event_id: resolvedEventId,
     session_date: session,
     section,
     seat_note: seatNote,
@@ -176,9 +295,23 @@ export async function createTicket(_prev: ActionResult, formData: FormData): Pro
     price,
     status: 'available',
   })
-  if (error) return { ok: false, error: '新增門票失敗。' }
+
+  if (ticketError) {
+    if (newlyCreatedEventId) {
+      await supabase.from('events').delete().eq('id', newlyCreatedEventId)
+      await removeImages(uploadedUrls)
+    }
+    return { ok: false, error: '新增門票失敗，請稍後再試。' }
+  }
+
   refresh()
-  return { ok: true }
+  return {
+    ok: true,
+    eventId: resolvedEventId,
+    eventTitle: resolvedEventTitle,
+    createdNewShow,
+    submittedAt: Date.now(),
+  }
 }
 
 export async function updateTicketPrice(id: string, rawPrice: string): Promise<ActionResult> {

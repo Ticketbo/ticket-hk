@@ -2,11 +2,25 @@ import { Ticket } from 'lucide-react'
 import { ShopHeader } from '@/components/shop/shop-header'
 import { EventCard } from '@/components/shop/event-card'
 import { getPublicClient } from '@/lib/supabase/public'
-import { EVENT_CATEGORIES, type EventCategory, type ShowEvent } from '@/lib/shop'
+import {
+  EVENT_CATEGORIES,
+  formatTicketDateRange,
+  normalizeShowTitle,
+  sessionDayKey,
+  type EventCategory,
+  type ShowEvent,
+} from '@/lib/shop'
 
 export const dynamic = 'force-dynamic'
 
-type EventRow = ShowEvent & { tickets: { price: number; status: string }[] }
+type TicketSummary = {
+  price: number
+  quantity: number
+  status: string
+  session_date: string
+}
+
+type EventRow = ShowEvent & { tickets: TicketSummary[] }
 
 export default async function HomePage({ searchParams }: { searchParams: Promise<{ q?: string; category?: string }> }) {
   const params = await searchParams
@@ -17,17 +31,87 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
 
   let query = getPublicClient()
     .from('events')
-    .select('id, title, artist, venue, date_range, category, poster_url, seat_map_url, created_at, tickets(price, status)')
+    .select('id, title, artist, venue, date_range, category, poster_url, seat_map_url, created_at, tickets(price, quantity, status, session_date)')
     .order('created_at', { ascending: false })
   if (category !== 'all') query = query.eq('category', category)
   const { data, error } = await query
 
   const needle = q.toLowerCase()
-  const events = ((data ?? []) as EventRow[])
-    .filter((e) => !needle || [e.title, e.artist, e.venue].some((s) => s.toLowerCase().includes(needle)))
-    .map((e) => {
-      const prices = e.tickets.filter((t) => t.status === 'available').map((t) => Number(t.price))
-      return { event: e, minPrice: prices.length ? Math.min(...prices) : null }
+
+  // Group by normalized Show title so the same Show always appears as a single card.
+  const grouped = new Map<
+    string,
+    {
+      event: ShowEvent
+      tickets: TicketSummary[]
+      latestCreatedAt: string
+    }
+  >()
+
+  for (const row of (data ?? []) as EventRow[]) {
+    const key = normalizeShowTitle(row.title)
+    const rowTickets = row.tickets ?? []
+    const existing = grouped.get(key)
+    if (!existing) {
+      grouped.set(key, {
+        event: {
+          id: row.id,
+          title: row.title,
+          artist: row.artist,
+          venue: row.venue,
+          date_range: row.date_range,
+          category: row.category,
+          poster_url: row.poster_url,
+          seat_map_url: row.seat_map_url,
+          created_at: row.created_at,
+        },
+        tickets: [...rowTickets],
+        latestCreatedAt: row.created_at,
+      })
+    } else {
+      existing.tickets.push(...rowTickets)
+      if (row.created_at > existing.latestCreatedAt) {
+        existing.latestCreatedAt = row.created_at
+      }
+      // Fill any missing show metadata from sibling rows if legacy duplicates exist.
+      if (!existing.event.poster_url && row.poster_url) {
+        existing.event.poster_url = row.poster_url
+        existing.event.id = row.id
+      }
+      if (!existing.event.seat_map_url && row.seat_map_url) existing.event.seat_map_url = row.seat_map_url
+      if (!existing.event.venue && row.venue) existing.event.venue = row.venue
+      if (!existing.event.artist && row.artist) existing.event.artist = row.artist
+      if (!existing.event.date_range && row.date_range) existing.event.date_range = row.date_range
+    }
+  }
+
+  const shows = [...grouped.values()]
+    .filter(
+      ({ event }) =>
+        !needle || [event.title, event.artist, event.venue].some((s) => (s ?? '').toLowerCase().includes(needle)),
+    )
+    .map(({ event, tickets, latestCreatedAt }) => {
+      const available = tickets.filter((t) => t.status === 'available')
+      const minPrice = available.length ? Math.min(...available.map((t) => Number(t.price))) : null
+      const remainingCount = available.reduce((sum, t) => sum + Number(t.quantity || 0), 0)
+      const activeDates = (available.length ? available : tickets).map((t) => t.session_date)
+      const sessionCount = new Set(activeDates.map((d) => sessionDayKey(d))).size
+      const dateRange = formatTicketDateRange(activeDates) || event.date_range
+
+      return {
+        event,
+        minPrice,
+        remainingCount,
+        sessionCount,
+        dateRange,
+        latestCreatedAt,
+      }
+    })
+    .sort((a, b) => {
+      const aHas = a.remainingCount > 0 ? 1 : 0
+      const bHas = b.remainingCount > 0 ? 1 : 0
+      if (aHas !== bHas) return bHas - aHas
+      return b.latestCreatedAt.localeCompare(a.latestCreatedAt)
     })
 
   return (
@@ -36,22 +120,29 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
       <main className="mx-auto max-w-6xl px-4 py-6">
         <div className="mb-4 flex items-baseline justify-between gap-3">
           <h2 className="text-lg font-bold">{q ? `「${q}」嘅搜尋結果` : '熱門演出'}</h2>
-          <span className="text-sm text-muted-foreground">{events.length} 個演出</span>
+          <span className="text-sm text-muted-foreground">{shows.length} 個演出</span>
         </div>
 
         {error ? (
           <p role="alert" className="py-16 text-center text-sm text-destructive">
             載入演出失敗，請稍後再試。
           </p>
-        ) : events.length === 0 ? (
+        ) : shows.length === 0 ? (
           <div className="flex flex-col items-center gap-3 py-20 text-center text-muted-foreground">
             <Ticket className="size-10" aria-hidden />
             <p className="text-sm">{q ? '搵唔到相關演出，試吓第二個關鍵字。' : '暫時未有演出上架，遲啲再嚟睇吓！'}</p>
           </div>
         ) : (
           <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-4 lg:grid-cols-4">
-            {events.map(({ event, minPrice }) => (
-              <EventCard key={event.id} event={event} minPrice={minPrice} />
+            {shows.map(({ event, minPrice, remainingCount, sessionCount, dateRange }) => (
+              <EventCard
+                key={event.id}
+                event={event}
+                minPrice={minPrice}
+                remainingCount={remainingCount}
+                sessionCount={sessionCount}
+                dateRange={dateRange}
+              />
             ))}
           </ul>
         )}

@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import Link from 'next/link'
-import { ArrowDownUp, Smartphone, TicketIcon } from 'lucide-react'
+import { ArrowDownUp, CalendarDays, Smartphone, TicketIcon } from 'lucide-react'
 import {
   TICKET_STATUS_LABEL,
   TICKET_TYPE_LABEL,
@@ -14,69 +14,154 @@ import {
 } from '@/lib/shop'
 import { cn } from '@/lib/utils'
 
-type Sort = 'price' | 'session'
+type Sort = 'price_asc' | 'price_desc' | 'session'
+
+const SORT_LABELS: Record<Sort, string> = {
+  price_asc: '價錢由低至高',
+  price_desc: '價錢由高至低',
+  session: '按場次日期排序',
+}
 
 export function TicketList({ tickets }: { tickets: Ticket[] }) {
   const [day, setDay] = useState<string>('all')
-  const [sort, setSort] = useState<Sort>('price')
+  const [sort, setSort] = useState<Sort>('price_asc')
+  const [onlyAvailable, setOnlyAvailable] = useState<boolean>(false)
 
   const days = useMemo(() => {
-    const seen = new Map<string, string>()
+    const map = new Map<
+      string,
+      {
+        label: string
+        remainingQty: number
+        minPrice: number | null
+      }
+    >()
     for (const t of tickets) {
       const key = sessionDayKey(t.session_date)
-      if (!seen.has(key)) seen.set(key, formatSessionDay(t.session_date))
+      const current = map.get(key) ?? {
+        label: formatSessionDay(t.session_date),
+        remainingQty: 0,
+        minPrice: null,
+      }
+      if (t.status === 'available') {
+        current.remainingQty += Number(t.quantity || 0)
+        const p = Number(t.price)
+        if (current.minPrice === null || p < current.minPrice) {
+          current.minPrice = p
+        }
+      }
+      map.set(key, current)
     }
-    return [...seen.entries()].sort(([a], [b]) => a.localeCompare(b))
+    return [...map.entries()].sort(([a], [b]) => a.localeCompare(b))
   }, [tickets])
+
+  const hasUnavailable = useMemo(() => tickets.some((t) => t.status !== 'available'), [tickets])
+
+  const totalRemainingAll = useMemo(
+    () => tickets.filter((t) => t.status === 'available').reduce((sum, t) => sum + Number(t.quantity || 0), 0),
+    [tickets],
+  )
 
   const visible = useMemo(() => {
     const rank = { available: 0, reserved: 1, sold: 2 }
     return tickets
-      .filter((t) => day === 'all' || sessionDayKey(t.session_date) === day)
+      .filter((t) => (day === 'all' || sessionDayKey(t.session_date) === day) && (!onlyAvailable || t.status === 'available'))
       .sort((a, b) => {
         if (rank[a.status] !== rank[b.status]) return rank[a.status] - rank[b.status]
-        return sort === 'price'
-          ? Number(a.price) - Number(b.price)
-          : a.session_date.localeCompare(b.session_date)
+        if (sort === 'price_asc') return Number(a.price) - Number(b.price)
+        if (sort === 'price_desc') return Number(b.price) - Number(a.price)
+        return a.session_date.localeCompare(b.session_date)
       })
-  }, [tickets, day, sort])
+  }, [tickets, day, sort, onlyAvailable])
 
-  const availableCount = tickets.filter((t) => t.status === 'available').length
+  const visibleAvailableListings = visible.filter((t) => t.status === 'available')
+  const visibleRemainingQty = visibleAvailableListings.reduce((sum, t) => sum + Number(t.quantity || 0), 0)
+
+  const cycleSort = () => {
+    setSort((prev) => (prev === 'price_asc' ? 'price_desc' : prev === 'price_desc' ? 'session' : 'price_asc'))
+  }
 
   return (
     <section aria-labelledby="tickets-heading" className="flex flex-col gap-3">
       <div className="flex items-baseline justify-between gap-2">
         <h2 id="tickets-heading" className="text-base font-bold">
-          門票列表
+          場次與門票列表
         </h2>
-        <span className="text-sm text-muted-foreground">{availableCount} 組現貨</span>
+        <span className="text-sm text-muted-foreground">
+          剩餘 <strong className="font-semibold text-foreground">{visibleRemainingQty}</strong> 張（{visibleAvailableListings.length} 組現貨）
+        </span>
       </div>
 
       {tickets.length > 0 && (
-        <div className="flex flex-col gap-2 rounded-2xl bg-card p-3">
-          <span className="text-xs font-semibold text-muted-foreground">選擇場次日期</span>
-          <div className="-mx-3 flex gap-2 overflow-x-auto px-3" role="radiogroup" aria-label="選擇場次日期">
-            <DayChip active={day === 'all'} onClick={() => setDay('all')} label="全部場次" />
-            {days.map(([key, label]) => (
-              <DayChip key={key} active={day === key} onClick={() => setDay(key)} label={label} />
+        <div className="flex flex-col gap-3 rounded-2xl bg-card p-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+              <CalendarDays className="size-3.5" aria-hidden />
+              按日期篩選場次
+            </span>
+            <span className="text-xs text-muted-foreground">{days.length} 個場次日期</span>
+          </div>
+
+          <div className="-mx-3 flex gap-2 overflow-x-auto px-3 pb-0.5" role="radiogroup" aria-label="選擇場次日期">
+            <DayChip
+              active={day === 'all'}
+              onClick={() => setDay('all')}
+              label="全部場次"
+              sublabel={`剩 ${totalRemainingAll} 張`}
+            />
+            {days.map(([key, info]) => (
+              <DayChip
+                key={key}
+                active={day === key}
+                onClick={() => setDay(key)}
+                label={info.label}
+                sublabel={
+                  info.remainingQty > 0 && info.minPrice !== null
+                    ? `${formatPrice(info.minPrice)} 起 · 剩 ${info.remainingQty} 張`
+                    : '已售罄'
+                }
+                soldOut={info.remainingQty === 0}
+              />
             ))}
           </div>
-          <button
-            type="button"
-            onClick={() => setSort(sort === 'price' ? 'session' : 'price')}
-            className="flex items-center gap-1.5 self-start rounded-lg px-1 py-1 text-sm font-medium text-foreground hover:underline"
-          >
-            <ArrowDownUp className="size-4" aria-hidden />
-            {sort === 'price' ? '按價錢由低至高' : '按場次日期排序'}
-            <span className="sr-only">（撳此切換排序）</span>
-          </button>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2">
+            <button
+              type="button"
+              onClick={cycleSort}
+              className="flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-sm font-medium text-foreground hover:bg-muted"
+            >
+              <ArrowDownUp className="size-4" aria-hidden />
+              {SORT_LABELS[sort]}
+              <span className="sr-only">（撳此切換排序）</span>
+            </button>
+
+            {hasUnavailable && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={onlyAvailable}
+                onClick={() => setOnlyAvailable((v) => !v)}
+                className={cn(
+                  'rounded-full border px-3 py-1 text-xs font-semibold transition-colors',
+                  onlyAvailable
+                    ? 'border-success bg-success/10 text-success'
+                    : 'border-border bg-background text-muted-foreground hover:bg-muted',
+                )}
+              >
+                {onlyAvailable ? '✓ 只顯示現貨' : '只睇現貨'}
+              </button>
+            )}
+          </div>
         </div>
       )}
 
       {visible.length === 0 ? (
-        <p className="rounded-2xl bg-card p-8 text-center text-sm text-muted-foreground">暫時未有門票放售。</p>
+        <p className="rounded-2xl bg-card p-8 text-center text-sm text-muted-foreground">
+          {onlyAvailable ? '呢個場次暫時冇現貨門票，可以試吓揀其他場次日期。' : '暫時未有門票放售。'}
+        </p>
       ) : (
-        <ul className="flex flex-col gap-2">
+        <ul className="flex flex-col gap-2.5">
           {visible.map((t) => (
             <TicketCard key={t.id} ticket={t} />
           ))}
@@ -86,7 +171,19 @@ export function TicketList({ tickets }: { tickets: Ticket[] }) {
   )
 }
 
-function DayChip({ active, onClick, label }: { active: boolean; onClick: () => void; label: string }) {
+function DayChip({
+  active,
+  onClick,
+  label,
+  sublabel,
+  soldOut = false,
+}: {
+  active: boolean
+  onClick: () => void
+  label: string
+  sublabel?: string
+  soldOut?: boolean
+}) {
   return (
     <button
       type="button"
@@ -94,11 +191,24 @@ function DayChip({ active, onClick, label }: { active: boolean; onClick: () => v
       aria-checked={active}
       onClick={onClick}
       className={cn(
-        'h-9 shrink-0 rounded-full border px-4 text-sm font-semibold whitespace-nowrap transition-colors',
-        active ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-background hover:bg-muted',
+        'flex shrink-0 flex-col items-start rounded-xl border px-3.5 py-2 text-left transition-colors',
+        active
+          ? 'border-primary bg-primary text-primary-foreground'
+          : 'border-border bg-background hover:bg-muted',
+        soldOut && !active && 'opacity-65',
       )}
     >
-      {label}
+      <span className="text-sm leading-tight font-semibold whitespace-nowrap">{label}</span>
+      {sublabel && (
+        <span
+          className={cn(
+            'mt-0.5 text-[11px] leading-tight whitespace-nowrap',
+            active ? 'text-primary-foreground/80' : 'text-muted-foreground',
+          )}
+        >
+          {sublabel}
+        </span>
+      )}
     </button>
   )
 }
@@ -123,24 +233,25 @@ function TicketCard({ ticket }: { ticket: Ticket }) {
 
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="rounded-md bg-muted px-2 py-0.5 text-xs font-semibold">{ticket.quantity} 張</span>
-        {ticket.seat_note && (
-          <span className="rounded-md bg-success/10 px-2 py-0.5 text-xs font-semibold text-success">{ticket.seat_note}</span>
-        )}
         <span className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-0.5 text-xs font-medium">
           <TypeIcon className="size-3" aria-hidden />
           {TICKET_TYPE_LABEL[ticket.ticket_type]}
         </span>
       </div>
 
+      {ticket.seat_note && (
+        <div className="rounded-xl bg-muted/70 px-3 py-2 text-sm leading-relaxed whitespace-pre-line text-foreground">
+          {ticket.seat_note}
+        </div>
+      )}
+
       {available ? (
         <Link
           href={`/checkout?ticketId=${ticket.id}`}
           className="flex h-12 items-center justify-between rounded-xl bg-success px-4 text-base font-bold text-success-foreground transition-opacity hover:opacity-90"
         >
-          <span>立即購買</span>
-          <span className="text-sm font-semibold">
-            共 {formatPrice(total)}
-          </span>
+          <span>立即落單</span>
+          <span className="text-sm font-semibold">共 {formatPrice(total)}</span>
         </Link>
       ) : (
         <span

@@ -57,6 +57,21 @@ export const ORDER_STATUSES: OrderStatus[] = ['pending', 'paid', 'completed']
 export const EVENT_CATEGORIES: EventCategory[] = ['concert', 'festival', 'sports', 'other']
 export const TICKET_TYPES: TicketType[] = ['physical', 'electronic']
 
+export const HK_CONCERT_VENUES = [
+  '啟德主場館（Kai Tak Stadium）',
+  '啟德體藝館（Kai Tak Arena）',
+  '香港體育館（紅館）',
+  '亞洲國際博覽館 Arena（亞博）',
+  '亞洲國際博覽館 Runway 11 / 10號展館',
+  '中環海濱活動空間',
+  '西九文化區 竹翠公園（AXA 安盛創夢館）',
+  '灣仔會議展覽中心（會展 Hall 5BC）',
+  '伊利沙伯體育館（伊館）',
+  '旺角麥花臣場館',
+] as const
+
+export const COMMON_SHOW_TIMES = ['20:00', '20:15', '19:30', '19:00', '18:00', '15:00', '14:30'] as const
+
 export const TICKET_STATUS_LABEL: Record<TicketStatus, string> = {
   available: '現貨',
   reserved: 'Hold 貨中',
@@ -114,10 +129,85 @@ export function formatSessionDay(iso: string) {
   return new Date(iso).toLocaleDateString('zh-HK', { timeZone: HK_TZ, month: 'numeric', day: 'numeric', weekday: 'short' })
 }
 
+export function cleanShowTitle(title: string) {
+  return title.trim().replace(/\s+/g, ' ')
+}
+
+export function normalizeShowTitle(title: string) {
+  return cleanShowTitle(title).toLowerCase()
+}
+
+function hkDateParts(iso: string) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: HK_TZ,
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+  }).formatToParts(new Date(iso))
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? ''
+  return { year: get('year'), month: get('month'), day: get('day') }
+}
+
+/** Formats a clean HK-timezone date range from a show's ticket session dates. */
+export function formatTicketDateRange(sessionDates: string[]) {
+  if (sessionDates.length === 0) return ''
+  const byDay = new Map<string, string>()
+  for (const iso of sessionDates) {
+    const d = new Date(iso)
+    if (Number.isNaN(d.getTime())) continue
+    const key = sessionDayKey(iso)
+    if (!byDay.has(key)) byDay.set(key, iso)
+  }
+  const sorted = [...byDay.entries()].sort(([a], [b]) => a.localeCompare(b))
+  if (sorted.length === 0) return ''
+  if (sorted.length === 1) {
+    return new Date(sorted[0][1]).toLocaleDateString('zh-HK', {
+      timeZone: HK_TZ,
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      weekday: 'short',
+    })
+  }
+  const first = hkDateParts(sorted[0][1])
+  const last = hkDateParts(sorted[sorted.length - 1][1])
+  if (first.year === last.year) {
+    return `${first.year}年${first.month}月${first.day}日 – ${last.month}月${last.day}日`
+  }
+  return `${first.year}年${first.month}月${first.day}日 – ${last.year}年${last.month}月${last.day}日`
+}
+
 /** Converts a stored timestamp to the `YYYY-MM-DDTHH:mm` value of a datetime-local input in HK time. */
 export function toHKInputValue(iso: string) {
   const d = new Date(new Date(iso).getTime() + 8 * 3600 * 1000)
   return d.toISOString().slice(0, 16)
+}
+
+export function toHKDateValue(iso: string) {
+  return toHKInputValue(iso).slice(0, 10)
+}
+
+export function toHKTimeValue(iso: string) {
+  return toHKInputValue(iso).slice(11, 16)
+}
+
+/** Formats `YYYY-MM-DD` start (and optional end) date strings into a readable Cantonese date range. */
+export function formatDateRangeFromYMD(startYmd: string, endYmd?: string) {
+  const parse = (ymd: string) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd)
+    if (!m) return null
+    return { y: Number(m[1]), mo: Number(m[2]), d: Number(m[3]) }
+  }
+  const s = parse(startYmd)
+  if (!s) return ''
+  const e = endYmd ? parse(endYmd) : null
+  if (!e || endYmd === startYmd) {
+    return `${s.y}年${s.mo}月${s.d}日`
+  }
+  if (s.y === e.y) {
+    return `${s.y}年${s.mo}月${s.d}日 – ${e.mo}月${e.d}日`
+  }
+  return `${s.y}年${s.mo}月${s.d}日 – ${e.y}年${e.mo}月${e.d}日`
 }
 
 export function shortOrderId(id: string) {

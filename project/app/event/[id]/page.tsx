@@ -162,7 +162,7 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
           </div>
         )}
         <div className="min-w-0 flex-1">
-          <TicketList tickets={tickets} />
+          <TicketList tickets={tickets} eventTitle={event.title} />
         </div>
       </main>
     </div>

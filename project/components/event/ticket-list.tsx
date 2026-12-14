@@ -2,7 +2,8 @@
 
 import { useMemo, useState } from 'react'
 import Link from 'next/link'
-import { ArrowDownUp, CalendarDays, Smartphone, TicketIcon } from 'lucide-react'
+import { ArrowDownUp, CalendarDays, Smartphone, Tag, TicketIcon } from 'lucide-react'
+import { OfferModal } from './offer-modal'
 import {
   TICKET_STATUS_LABEL,
   TICKET_TYPE_LABEL,
@@ -22,10 +23,11 @@ const SORT_LABELS: Record<Sort, string> = {
   session: '按場次日期排序',
 }
 
-export function TicketList({ tickets }: { tickets: Ticket[] }) {
+export function TicketList({ tickets, eventTitle = '' }: { tickets: Ticket[]; eventTitle?: string }) {
   const [day, setDay] = useState<string>('all')
   const [sort, setSort] = useState<Sort>('price_asc')
   const [onlyAvailable, setOnlyAvailable] = useState<boolean>(false)
+  const [offerTicket, setOfferTicket] = useState<Ticket | null>(null)
 
   const days = useMemo(() => {
     const map = new Map<
@@ -163,9 +165,13 @@ export function TicketList({ tickets }: { tickets: Ticket[] }) {
       ) : (
         <ul className="flex flex-col gap-2.5">
           {visible.map((t) => (
-            <TicketCard key={t.id} ticket={t} />
+            <TicketCard key={t.id} ticket={t} onMakeOffer={() => setOfferTicket(t)} />
           ))}
         </ul>
+      )}
+
+      {offerTicket && (
+        <OfferModal ticket={offerTicket} eventTitle={eventTitle} onClose={() => setOfferTicket(null)} />
       )}
     </section>
   )
@@ -213,7 +219,7 @@ function DayChip({
   )
 }
 
-function TicketCard({ ticket }: { ticket: Ticket }) {
+function TicketCard({ ticket, onMakeOffer }: { ticket: Ticket; onMakeOffer: () => void }) {
   const available = ticket.status === 'available'
   const TypeIcon = ticket.ticket_type === 'electronic' ? Smartphone : TicketIcon
 
@@ -252,15 +258,25 @@ function TicketCard({ ticket }: { ticket: Ticket }) {
       )}
 
       {available ? (
-        <Link
-          href={`/checkout?ticketId=${ticket.id}`}
-          className="flex h-12 items-center justify-between rounded-xl bg-success px-4 text-base font-bold text-success-foreground transition-opacity hover:opacity-90"
-        >
-          <span>{ticket.quantity > 1 ? '揀選張數及落單' : '立即落單'}</span>
-          <span className="text-sm font-semibold">
-            {ticket.quantity > 1 ? `每張 ${formatPrice(ticket.price)}` : formatPrice(ticket.price)}
-          </span>
-        </Link>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <Link
+            href={`/checkout?ticketId=${ticket.id}`}
+            className="flex h-12 flex-[2] items-center justify-between rounded-xl bg-success px-4 text-base font-bold text-success-foreground transition-opacity hover:opacity-90"
+          >
+            <span>{ticket.quantity > 1 ? '揀選張數及落單' : '立即落單'}</span>
+            <span className="text-sm font-semibold">
+              {ticket.quantity > 1 ? `每張 ${formatPrice(ticket.price)}` : formatPrice(ticket.price)}
+            </span>
+          </Link>
+          <button
+            type="button"
+            onClick={onMakeOffer}
+            className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-primary/30 bg-primary/5 px-4 text-sm font-semibold text-primary transition-colors hover:bg-primary/10 sm:h-12 sm:flex-1"
+          >
+            <Tag className="size-4" aria-hidden />
+            向店主出價
+          </button>
+        </div>
       ) : (
         <span
           aria-disabled="true"

@@ -623,3 +623,68 @@ export async function updateOrderStatus(id: string, status: OrderStatus): Promis
   revalidatePath('/admin')
   return { ok: true }
 }
+
+/* ---------- Offers ---------- */
+
+export async function acceptOffer(id: string, rawAcceptedPrice: string, adminNote = ''): Promise<ActionResult> {
+  await requireAdmin()
+  const acceptedPrice = parsePrice(rawAcceptedPrice)
+  const note = adminNote.trim()
+  if (!UUID_RE.test(id)) return { ok: false, error: '出價資料無效。' }
+  if (acceptedPrice === null || acceptedPrice <= 0) return { ok: false, error: '請輸入有效嘅單張接受價錢。' }
+  if (note.length > 300) return { ok: false, error: '留言太長（最多 300 字）。' }
+
+  const { data, error } = await getServiceClient()
+    .from('offers')
+    .update({
+      accepted_price: acceptedPrice,
+      admin_note: note,
+      status: 'accepted',
+      accepted_at: new Date().toISOString(),
+    })
+    .eq('id', id)
+    .in('status', ['pending', 'accepted'])
+    .select('token')
+    .maybeSingle()
+
+  if (error) return { ok: false, error: '接受出價失敗，請再試。' }
+  if (!data) return { ok: false, error: '呢個出價已經完成落單或已失效。' }
+
+  revalidatePath('/admin')
+  if (data.token) revalidatePath(`/offer/${data.token}`)
+  return { ok: true }
+}
+
+export async function rejectOffer(id: string): Promise<ActionResult> {
+  await requireAdmin()
+  if (!UUID_RE.test(id)) return { ok: false, error: '出價資料無效。' }
+  const { data, error } = await getServiceClient()
+    .from('offers')
+    .update({ status: 'rejected' })
+    .eq('id', id)
+    .in('status', ['pending', 'accepted'])
+    .select('token')
+    .maybeSingle()
+
+  if (error) return { ok: false, error: '操作失敗，請再試。' }
+  revalidatePath('/admin')
+  if (data?.token) revalidatePath(`/offer/${data.token}`)
+  return { ok: true }
+}
+
+export async function cancelOffer(id: string): Promise<ActionResult> {
+  await requireAdmin()
+  if (!UUID_RE.test(id)) return { ok: false, error: '出價資料無效。' }
+  const { data, error } = await getServiceClient()
+    .from('offers')
+    .update({ status: 'cancelled' })
+    .eq('id', id)
+    .eq('status', 'accepted')
+    .select('token')
+    .maybeSingle()
+
+  if (error) return { ok: false, error: '撤銷付款連結失敗。' }
+  revalidatePath('/admin')
+  if (data?.token) revalidatePath(`/offer/${data.token}`)
+  return { ok: true }
+}

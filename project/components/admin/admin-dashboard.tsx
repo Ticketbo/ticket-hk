@@ -7,16 +7,28 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { EventManager } from './event-manager'
 import { TicketManager } from './ticket-manager'
 import { OrderManager } from './order-manager'
+import { OfferManager } from './offer-manager'
 import { logout } from '@/app/admin/actions'
-import type { Order, ShowEvent, Ticket } from '@/lib/shop'
+import type { Offer, Order, ShowEvent, Ticket } from '@/lib/shop'
 
 export type AdminOrder = Order & { receiptUrl: string | null }
 
-export function AdminDashboard({ events, tickets, orders }: { events: ShowEvent[]; tickets: Ticket[]; orders: AdminOrder[] }) {
+export function AdminDashboard({
+  events,
+  tickets,
+  orders,
+  offers = [],
+}: {
+  events: ShowEvent[]
+  tickets: Ticket[]
+  orders: AdminOrder[]
+  offers?: Offer[]
+}) {
   const [tab, setTab] = useState<string>('tickets')
   const [jumpShow, setJumpShow] = useState<{ title: string; tick: number } | null>(null)
 
-  const pending = orders.filter((o) => o.status === 'pending').length
+  const pendingOrders = orders.filter((o) => o.status === 'pending').length
+  const pendingOffers = offers.filter((o) => o.status === 'pending').length
   const ticketCounts: Record<string, number> = {}
   const remainingCounts: Record<string, number> = {}
   for (const t of tickets) {
@@ -53,14 +65,17 @@ export function AdminDashboard({ events, tickets, orders }: { events: ShowEvent[
       <main className="mx-auto max-w-4xl px-4 py-4">
         <Tabs value={tab} onValueChange={(v) => setTab(String(v))} className="gap-4">
           <TabsList className="h-11! w-full bg-card">
-            <TabsTrigger value="tickets" className="text-sm">
+            <TabsTrigger value="tickets" className="text-xs sm:text-sm">
               門票上架（{tickets.length}）
             </TabsTrigger>
-            <TabsTrigger value="events" className="text-sm">
+            <TabsTrigger value="offers" className="text-xs sm:text-sm">
+              出價{pendingOffers > 0 ? `（${pendingOffers}）` : ''}
+            </TabsTrigger>
+            <TabsTrigger value="events" className="text-xs sm:text-sm">
               演出資料（{events.length}）
             </TabsTrigger>
-            <TabsTrigger value="orders" className="text-sm">
-              訂單{pending > 0 ? `（${pending}）` : ''}
+            <TabsTrigger value="orders" className="text-xs sm:text-sm">
+              訂單{pendingOrders > 0 ? `（${pendingOrders}）` : ''}
             </TabsTrigger>
           </TabsList>
           <TabsContent value="tickets">
@@ -70,6 +85,9 @@ export function AdminDashboard({ events, tickets, orders }: { events: ShowEvent[
               initialShowTitle={jumpShow?.title}
               initialShowTick={jumpShow?.tick}
             />
+          </TabsContent>
+          <TabsContent value="offers">
+            <OfferManager offers={offers} />
           </TabsContent>
           <TabsContent value="events">
             <EventManager

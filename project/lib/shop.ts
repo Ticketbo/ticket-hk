@@ -6,6 +6,7 @@ export type TicketStatus = 'available' | 'reserved' | 'sold'
 export type TicketType = 'physical' | 'electronic'
 export type EventCategory = 'concert' | 'festival' | 'sports' | 'other'
 export type OrderStatus = 'pending' | 'paid' | 'completed'
+export type OfferStatus = 'pending' | 'accepted' | 'rejected' | 'paid' | 'cancelled'
 export type DeliveryMethod = 'meetup' | 'sf'
 export type PaymentMethod = 'fps' | 'payme' | 'cash'
 
@@ -49,6 +50,30 @@ export type Order = {
   meetup_details: string
   payment_proof_url: string | null
   status: OrderStatus
+  created_at: string
+}
+
+export type Offer = {
+  id: string
+  token: string
+  ticket_id: string | null
+  event_id: string | null
+  event_title: string
+  session_date: string | null
+  section: string
+  seat_note: string
+  ticket_type: TicketType
+  original_price: number
+  offered_price: number
+  accepted_price: number | null
+  quantity: number
+  customer_name: string
+  customer_phone: string
+  customer_note: string
+  admin_note: string
+  status: OfferStatus
+  order_id: string | null
+  accepted_at: string | null
   created_at: string
 }
 
@@ -112,6 +137,14 @@ export const ORDER_STATUS_LABEL: Record<OrderStatus, string> = {
   pending: '待確認',
   paid: '已收款',
   completed: '已完成',
+}
+
+export const OFFER_STATUS_LABEL: Record<OfferStatus, string> = {
+  pending: '待處理',
+  accepted: '已接受（待付款）',
+  rejected: '已拒絕',
+  paid: '已落單',
+  cancelled: '已取消',
 }
 
 export const DELIVERY_LABEL: Record<DeliveryMethod, string> = {
@@ -244,6 +277,7 @@ export function whatsappLink(phone: string, text?: string) {
 }
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+export const OFFER_TOKEN_RE = /^[0-9a-f]{32}$/i
 
 export const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif']
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024

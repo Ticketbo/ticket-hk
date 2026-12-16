@@ -1,5 +1,6 @@
 import { Ticket } from 'lucide-react'
 import { ShopHeader } from '@/components/shop/shop-header'
+import { FeaturedShow } from '@/components/shop/featured-show'
 import { EventCard } from '@/components/shop/event-card'
 import { getPublicClient } from '@/lib/supabase/public'
 import {
@@ -73,7 +74,6 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
       if (row.created_at > existing.latestCreatedAt) {
         existing.latestCreatedAt = row.created_at
       }
-      // Fill any missing show metadata from sibling rows if legacy duplicates exist.
       if (!existing.event.poster_url && row.poster_url) {
         existing.event.poster_url = row.poster_url
         existing.event.id = row.id
@@ -114,37 +114,61 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
       return b.latestCreatedAt.localeCompare(a.latestCreatedAt)
     })
 
+  // Spotlight the top show on browse views (skip during search so results stay direct).
+  const featured = !q && shows.length > 0 ? shows[0] : null
+  const gridShows = featured ? shows.slice(1) : shows
+
   return (
     <div className="min-h-dvh bg-background">
       <ShopHeader q={q} category={category} />
-      <main className="mx-auto max-w-6xl px-4 py-6">
-        <div className="mb-4 flex items-baseline justify-between gap-3">
-          <h2 className="text-lg font-bold">{q ? `「${q}」嘅搜尋結果` : '熱門演出'}</h2>
-          <span className="text-sm text-muted-foreground">{shows.length} 個演出</span>
-        </div>
-
+      <main className="mx-auto max-w-6xl px-4 py-6 md:py-8">
         {error ? (
-          <p role="alert" className="py-16 text-center text-sm text-destructive">
+          <p role="alert" className="rounded-2xl border border-destructive/20 bg-card py-16 text-center text-sm text-destructive">
             載入演出失敗，請稍後再試。
           </p>
         ) : shows.length === 0 ? (
-          <div className="flex flex-col items-center gap-3 py-20 text-center text-muted-foreground">
-            <Ticket className="size-10" aria-hidden />
+          <div className="flex flex-col items-center gap-3 rounded-3xl border border-border bg-card py-20 text-center text-muted-foreground shadow-sm">
+            <Ticket className="size-10 text-primary/40" aria-hidden />
             <p className="text-sm">{q ? '搵唔到相關演出，試吓第二個關鍵字。' : '暫時未有演出上架，遲啲再嚟睇吓！'}</p>
           </div>
         ) : (
-          <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-4 lg:grid-cols-4">
-            {shows.map(({ event, minPrice, remainingCount, sessionCount, dateRange }) => (
-              <EventCard
-                key={event.id}
-                event={event}
-                minPrice={minPrice}
-                remainingCount={remainingCount}
-                sessionCount={sessionCount}
-                dateRange={dateRange}
+          <>
+            {featured && (
+              <FeaturedShow
+                event={featured.event}
+                minPrice={featured.minPrice}
+                remainingCount={featured.remainingCount}
+                sessionCount={featured.sessionCount}
+                dateRange={featured.dateRange}
               />
-            ))}
-          </ul>
+            )}
+
+            {gridShows.length > 0 && (
+              <section aria-label={q ? '搜尋結果' : '更多演出'}>
+                <div className="mb-4 flex items-baseline justify-between gap-3">
+                  <h2 className="text-lg font-bold tracking-tight text-foreground">
+                    {q ? `「${q}」嘅搜尋結果` : featured ? '更多熱門演出' : '熱門演出'}
+                  </h2>
+                  <span className="rounded-full bg-secondary px-3 py-0.5 text-xs font-semibold text-secondary-foreground">
+                    {q ? `${gridShows.length} 個演出` : `共 ${shows.length} 個演出`}
+                  </span>
+                </div>
+
+                <ul className="grid grid-cols-2 gap-3.5 md:grid-cols-3 md:gap-5 lg:grid-cols-4">
+                  {gridShows.map(({ event, minPrice, remainingCount, sessionCount, dateRange }) => (
+                    <EventCard
+                      key={event.id}
+                      event={event}
+                      minPrice={minPrice}
+                      remainingCount={remainingCount}
+                      sessionCount={sessionCount}
+                      dateRange={dateRange}
+                    />
+                  ))}
+                </ul>
+              </section>
+            )}
+          </>
         )}
       </main>
     </div>

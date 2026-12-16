@@ -22,7 +22,7 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   colorScheme: 'light',
-  themeColor: '#ffffff',
+  themeColor: '#1E1654',
   width: 'device-width',
   initialScale: 1,
 }
@@ -33,7 +33,7 @@ export default function RootLayout({
   children: React.ReactNode
 }>) {
   return (
-    <html lang="zh-HK" className={`${notoSansHK.variable} ${geistMono.variable} bg-background`}>
+    <html lang="zh-HK" className={`light ${notoSansHK.variable} ${geistMono.variable} bg-background`}>
       <body className="font-sans text-foreground antialiased">
         {children}
         {process.env.NODE_ENV === 'production' && <Analytics />}

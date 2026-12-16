@@ -74,7 +74,7 @@ export function OfferCheckoutForm({
       </div>
 
       {/* Locked Offer Summary */}
-      <section aria-label="議價訂單摘要" className="flex flex-col gap-3 rounded-2xl bg-card p-4">
+      <section aria-label="議價訂單摘要" className="flex flex-col gap-3 rounded-2xl border border-border/80 bg-card p-4 shadow-sm shadow-indigo-950/5">
         <div className="flex gap-3">
           <div className="aspect-[3/4] w-14 shrink-0 overflow-hidden rounded-lg bg-muted">
             {posterUrl && <img src={posterUrl} alt="" className="size-full object-cover" />}
@@ -123,7 +123,7 @@ export function OfferCheckoutForm({
       </section>
 
       {/* Checkout Form */}
-      <div className="rounded-2xl bg-card p-4">
+      <div className="rounded-2xl border border-border/80 bg-card p-4 shadow-sm shadow-indigo-950/5">
         <form action={formAction} className="flex flex-col gap-6">
           <input type="hidden" name="token" value={offer.token} />
           <input type="hidden" name="deliveryMethod" value={delivery} />

@@ -25,16 +25,16 @@ export default async function CheckoutPage({ searchParams }: { searchParams: Pro
   const event = ticket?.events ?? null
 
   return (
-    <div className="min-h-dvh bg-muted">
-      <header className="sticky top-0 z-20 flex items-center gap-2 bg-primary px-2 py-2 text-primary-foreground">
+    <div className="min-h-dvh bg-background">
+      <header className="sticky top-0 z-20 flex items-center gap-2 bg-gradient-to-r from-[#16103B] via-[#2D207F] to-[#5B21B6] px-2 py-2.5 text-white shadow-md shadow-indigo-950/15">
         <Link
           href={event ? `/event/${event.id}` : '/'}
-          className="flex size-10 items-center justify-center rounded-full hover:bg-primary-foreground/10"
+          className="flex size-10 items-center justify-center rounded-full hover:bg-white/10"
           aria-label="返回"
         >
           <ArrowLeft className="size-5" />
         </Link>
-        <h1 className="text-base font-semibold">結帳</h1>
+        <h1 className="text-base font-bold">結帳</h1>
       </header>
 
       <main className="mx-auto flex max-w-lg flex-col gap-4 px-4 py-5">

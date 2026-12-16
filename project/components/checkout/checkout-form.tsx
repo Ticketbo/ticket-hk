@@ -49,7 +49,7 @@ export function CheckoutSection({ ticket, event }: { ticket: Ticket; event: Chec
 
   return (
     <>
-      <section aria-label="訂單摘要" className="flex flex-col gap-3 rounded-2xl bg-card p-4">
+      <section aria-label="訂單摘要" className="flex flex-col gap-3 rounded-2xl border border-border/80 bg-card p-4 shadow-sm shadow-indigo-950/5">
         <div className="flex gap-3">
           <div className="aspect-[3/4] w-14 shrink-0 overflow-hidden rounded-lg bg-muted">
             {event.poster_url && <img src={event.poster_url} alt="" className="size-full object-cover" />}
@@ -137,7 +137,7 @@ export function CheckoutSection({ ticket, event }: { ticket: Ticket; event: Chec
         </div>
       </section>
 
-      <div className="rounded-2xl bg-card p-4">
+      <div className="rounded-2xl border border-border/80 bg-card p-4 shadow-sm shadow-indigo-950/5">
         <form action={formAction} className="flex flex-col gap-6">
           <input type="hidden" name="ticketId" value={ticket.id} />
           <input type="hidden" name="quantity" value={buyQty} />

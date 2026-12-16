@@ -95,7 +95,7 @@ export function TicketList({ tickets, eventTitle = '' }: { tickets: Ticket[]; ev
       </div>
 
       {tickets.length > 0 && (
-        <div className="flex flex-col gap-3 rounded-2xl bg-card p-3">
+        <div className="flex flex-col gap-3 rounded-2xl border border-border/80 bg-card p-3.5 shadow-sm shadow-indigo-950/5">
           <div className="flex items-center justify-between gap-2">
             <span className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
               <CalendarDays className="size-3.5" aria-hidden />
